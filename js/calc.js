@@ -1,0 +1,549 @@
+/* Motor de cálculo: replica las fórmulas del Excel "Finanzas de Hans y Fiorella".
+   compute(S) devuelve un modelo M con todo lo derivado. Nada aquí toca la pantalla. */
+(function () {
+  const { n, r2, sum, blank, ym, mIdx, eom, today, addMonths } = U;
+  const TOL = 0.005;
+  const BANK = ["Banco", "Ahorro / DPF", "Billetera", "Efectivo"];
+  const LIQ = ["Banco", "Ahorro / DPF", "Billetera", "Efectivo", "Inversión", "Tarjeta de crédito"]; // "dinero disponible"
+  const DEBT = ["Tarjeta de crédito", "Préstamo"];
+  const INTERES_CAT = "Intereses y dividendos";
+  const PAREJA_G = "Pareja (sin detalle)", PAREJA_I = "De la pareja (sin detalle)";
+  const COMP = "Compartido";
+
+  function compute(S) {
+    const P1 = S.config.personas.p1, P2 = S.config.personas.p2;
+    const HOY = today(), HOYN = mIdx(HOY), mesSel = S.config.mesSel || ym(HOY);
+    const M = { S, P1, P2, HOY, mesSel, COMP };
+    const acc = {}; S.cuentas.forEach((c) => { if (c.nombre && !acc[c.nombre]) acc[c.nombre] = c; });
+    M.acc = acc;
+    const gCats = {}; S.categorias.gasto.forEach((c) => (gCats[c.nombre] = c));
+    M.gCats = gCats;
+    const iCats = new Set(S.categorias.ingreso.map((c) => c.nombre));
+    const tCats = new Set(S.categorias.transferencia);
+    const catOk = (tipo, cat) => (tipo === "Gasto" ? !!gCats[cat] : tipo === "Ingreso" ? iCats.has(cat) : tipo === "Transferencia" ? tCats.has(cat) : false);
+    M.quienes = [COMP, P1, P2];
+
+    // ---------- 1. Movimientos: campos base
+    const dupKey = (m) => [m.fecha, m.cuenta, n(m.monto), m.tipo, m.categoria].join("|");
+    const dupCount = {};
+    S.movimientos.forEach((m) => { const k = dupKey(m); dupCount[k] = (dupCount[k] || 0) + 1; });
+    const movs = S.movimientos.map((m, i) => {
+      const a = acc[m.cuenta], d = acc[m.destino];
+      const x = { m, i };
+      x.moneda = m.cuenta ? (a ? a.moneda : "?") : "";
+      x.monedaDest = m.destino ? (d ? d.moneda : "?") : "";
+      x.mes = ym(m.fecha);
+      x.mesN = m.fecha ? mIdx(m.fecha) : 0;
+      const gc = m.tipo === "Gasto" ? gCats[m.categoria] : null;
+      x.grupo = m.tipo === "Gasto" ? (gc ? gc.grupo : "Sin grupo") : m.tipo === "Ingreso" ? "Ingresos" : m.tipo ? "Transferencias" : "";
+      x.esencial = m.tipo === "Gasto" ? !!(gc && gc.esencial) : false;
+      x.pagoEf = !m.tipo ? "" : !blank(m.pago) ? m.pago : !a || a.titular === "Ambos" ? "Común" : a.titular;
+      const reparto = m.tipo === "Gasto" && (!blank(m.pctP1) || !blank(m.montoP1));
+      x.paraEf = !m.tipo ? "" : !blank(m.para) ? m.para : x.pagoEf === "Común" || reparto ? COMP : x.pagoEf;
+      x.recibidoEf = m.tipo === "Transferencia" ? (blank(m.recibido) ? n(m.monto) : n(m.recibido)) : 0;
+      x.tcOp = "";
+      if (m.tipo === "Transferencia" && x.moneda === "PEN" && x.monedaDest === "USD" && n(m.recibido) > 0) x.tcOp = n(m.monto) / n(m.recibido);
+      if (m.tipo === "Transferencia" && x.moneda === "USD" && x.monedaDest === "PEN" && n(m.monto) > 0) x.tcOp = n(m.recibido) / n(m.monto);
+      x.cuota = m.tipo === "Gasto" && n(m.cuotas) > 1 && n(m.monto) > 0 ? n(m.monto) / n(m.cuotas) : 0;
+      x.cuotasPend = x.cuota ? x.cuota * Math.max(0, n(m.cuotas) - Math.max(0, HOYN - x.mesN)) : 0;
+      return x;
+    });
+    M.movs = movs;
+    M.movById = {}; movs.forEach((x) => { if (x.m.id !== undefined) M.movById[x.m.id] = x; });
+
+    // ---------- 2. Reparto proporcional mes a mes (TC real de sus cambios de moneda)
+    const months = new Set(movs.filter((x) => x.mes).map((x) => x.mes)); months.add(mesSel);
+    const sortedMonths = [...months].sort();
+    const firstM = sortedMonths[0], lastM = sortedMonths[sortedMonths.length - 1];
+    const cambios = movs.filter((x) => x.m.tipo === "Transferencia" && x.m.categoria === "Cambio de moneda" && x.tcOp !== "");
+    const PM = {};
+    for (let k = mIdx(firstM + "-01"); k <= mIdx(lastM + "-01"); k++) {
+      const mes = U.ymFromIdx(k);
+      const inc = (cur, who) => sum(movs.filter((x) => x.m.tipo === "Ingreso" && x.moneda === cur && x.paraEf === who && x.mes === mes), (x) => x.m.monto);
+      const r = { mes, p1PEN: inc("PEN", P1), p1USD: inc("USD", P1), p2PEN: inc("PEN", P2), p2USD: inc("USD", P2) };
+      const cm = cambios.filter((x) => x.mes === mes);
+      r.usd = sum(cm, (x) => (x.moneda === "USD" ? x.m.monto : x.recibidoEf));
+      r.pen = sum(cm, (x) => (x.moneda === "USD" ? x.recibidoEf : x.m.monto));
+      r.tc = "";
+      if (r.usd > 0) r.tc = r.pen / r.usd;
+      else {
+        const prev = cambios.filter((x) => x.m.fecha <= eom(mes));
+        if (prev.length) {
+          const lastD = prev.reduce((a, x) => (x.m.fecha > a ? x.m.fecha : a), "");
+          const same = prev.filter((x) => x.m.fecha === lastD);
+          r.tc = sum(same, (x) => x.tcOp) / same.length;
+        }
+      }
+      r.eq1 = r.p1PEN + (r.p1USD && r.tc !== "" ? r.p1USD * r.tc : 0);
+      r.eq2 = r.p2PEN + (r.p2USD && r.tc !== "" ? r.p2USD * r.tc : 0);
+      r.pct = r.p1USD + r.p2USD > 0 && r.tc === "" ? 0.5 : r.eq1 + r.eq2 === 0 ? 0.5 : r.eq1 / (r.eq1 + r.eq2);
+      r.base = r.p1PEN + r.p1USD + r.p2PEN + r.p2USD === 0 ? "Sin ingresos: 50/50" : r.p1USD + r.p2USD === 0 ? "Solo ingresos en soles"
+        : r.tc === "" ? "Sin cambios registrados: 50/50" : r.usd > 0 ? "TC real de los cambios del mes" : "Último TC real registrado";
+      PM[mes] = r;
+    }
+    M.PM = PM;
+
+    // ---------- 3. Reglas de reparto y partes de cada uno
+    const reglas = S.reglasReparto.filter((r) => r.desde && r.regla).slice().sort((a, b) => (a.desde < b.desde ? -1 : 1));
+    M.reglaPara = (fecha) => {
+      if (!reglas.length) return null;
+      let r = null; reglas.forEach((x) => { if (x.desde <= fecha) r = x; });
+      return r || reglas[0];
+    };
+    movs.forEach((x) => {
+      const m = x.m;
+      x.regla = ""; x.pct = ""; x.parteP1 = ""; x.parteP2 = "";
+      const comp = m.tipo === "Gasto" && x.paraEf === COMP;
+      if (comp) {
+        if (!blank(m.montoP1)) { x.regla = "Acordado (monto)"; x.pct = n(m.monto) > 0 ? n(m.montoP1) / n(m.monto) : ""; }
+        else if (!blank(m.pctP1)) { x.regla = "Acordado (%)"; x.pct = n(m.pctP1); }
+        else {
+          const rr = M.reglaPara(m.fecha || HOY);
+          x.regla = rr ? rr.regla : "50/50";
+          x.pct = x.regla === "Fijo" ? (blank(rr.pctP1) ? 0.5 : n(rr.pctP1)) : x.regla === "Proporcional al ingreso" ? (PM[x.mes] ? PM[x.mes].pct : 0.5) : 0.5;
+        }
+      }
+      if (m.tipo === "Gasto" && n(m.monto) !== 0) {
+        if (comp) { const p1 = !blank(m.montoP1) ? n(m.montoP1) : r2(n(m.monto) * n(x.pct)); x.parteP1 = p1; x.parteP2 = n(m.monto) - p1; }
+        else { x.parteP1 = x.paraEf === P1 ? n(m.monto) : 0; x.parteP2 = x.paraEf === P2 ? n(m.monto) : 0; }
+      }
+      // efecto en "quién le debe a quién" (+ = P2 le debe a P1)
+      x.efecto = 0; x.monedaPareja = x.moneda;
+      if (m.tipo === "Gasto" && n(m.monto)) x.efecto = x.pagoEf === P1 ? n(x.parteP2) : x.pagoEf === P2 ? -n(x.parteP1) : 0;
+      if (m.tipo === "Transferencia" && m.categoria === "Liquidación pareja" && n(m.monto)) {
+        x.efecto = x.pagoEf === P2 ? -x.recibidoEf : x.pagoEf === P1 ? x.recibidoEf : 0;
+        if (x.monedaDest && x.monedaDest !== "?") x.monedaPareja = x.monedaDest;
+      }
+    });
+    M.parte = (x, who) => (who === P1 ? n(x.parteP1) : who === P2 ? n(x.parteP2) : 0);
+
+    // ---------- 4. Revisar (errores y avisos por movimiento, mismo orden que el Excel)
+    const validPara = new Set([P1, P2, COMP]), validPago = new Set([P1, P2, "Común"]);
+    M.CHECKS = [
+      ["Error: faltan datos (fecha, tipo, categoría, cuenta o monto)", "Completa los 5 datos obligatorios."],
+      ["Error: la cuenta no existe en Cuentas", "Elige la cuenta de la lista o créala en Cuentas."],
+      ["Error: la categoría no corresponde al tipo", "Vuelve a elegir la categoría (depende del tipo)."],
+      ["Error: cuenta destino o monto recibido solo van en transferencias", "Borra la cuenta destino / monto recibido o cambia el tipo."],
+      ["Error: falta la cuenta destino", "Indica a qué cuenta llegó el dinero."],
+      ["Error: la cuenta destino es igual a la de origen", "Corrige la cuenta destino."],
+      ["Error: la cuenta destino no existe en Cuentas", "Elige la cuenta destino de la lista."],
+      ["Error: cambio de moneda sin monto recibido", "Escribe cuánto llegó en la otra moneda."],
+      ["Error: cuotas solo en gastos", "Borra el número de cuotas."],
+      ["Error: cuotas solo con tarjeta de crédito", "Cambia la cuenta a la tarjeta o borra las cuotas."],
+      ["Error: 'De quién es' no válido", "Elige Hans, Fiorella o Compartido."],
+      ["Error: 'Pagó' no válido", "Elige de la lista (¿cambiaste un nombre?)."],
+      ["Error: en la liquidación indica quién pagó", "Completa 'Pagó' con quien entregó el dinero."],
+      ["Aviso: misma moneda pero monto recibido distinto", "Normal si hubo comisión; si no, revisa."],
+      ["Aviso: fecha futura", "Revisa la fecha."],
+      ["Error: usa % o monto para el reparto, no los dos", "Borra uno de los dos."],
+      ["Error: la parte en monto es mayor que el monto del gasto", "La parte no puede superar el total."],
+      ["Error: el reparto (% o monto) solo va en gastos compartidos", "Borra el % / monto, o marca el gasto como Compartido."],
+      ["Aviso: ¿duplicado? (misma fecha, cuenta, categoría y monto)", "Si de verdad fueron varias, escribe OK al inicio de Notas."],
+    ];
+    const C = M.CHECKS.map((c) => c[0]);
+    movs.forEach((x) => {
+      const m = x.m; let r = "";
+      const any = ["fecha", "tipo", "categoria", "cuenta", "monto", "destino", "recibido", "cuotas", "para", "pago", "pctP1", "montoP1"].some((k) => !blank(m[k]));
+      if (!any) r = "";
+      else if (blank(m.fecha) || blank(m.tipo) || blank(m.categoria) || blank(m.cuenta) || blank(m.monto)) r = C[0];
+      else if (x.moneda === "?") r = C[1];
+      else if (!catOk(m.tipo, m.categoria)) r = C[2];
+      else if (m.tipo !== "Transferencia" && (!blank(m.destino) || !blank(m.recibido))) r = C[3];
+      else if (m.tipo === "Transferencia" && blank(m.destino)) r = C[4];
+      else if (m.tipo === "Transferencia" && m.destino === m.cuenta) r = C[5];
+      else if (m.tipo === "Transferencia" && x.monedaDest === "?") r = C[6];
+      else if (m.tipo === "Transferencia" && x.monedaDest !== x.moneda && !(n(m.recibido) > 0)) r = C[7];
+      else if (n(m.cuotas) > 0 && m.tipo !== "Gasto") r = C[8];
+      else if (n(m.cuotas) > 1 && acc[m.cuenta] && acc[m.cuenta].tipo !== "Tarjeta de crédito") r = C[9];
+      else if (!blank(m.para) && !validPara.has(m.para)) r = C[10];
+      else if (!blank(m.pago) && !validPago.has(m.pago)) r = C[11];
+      else if (m.categoria === "Liquidación pareja" && x.pagoEf === "Común") r = C[12];
+      else if (m.tipo === "Transferencia" && x.monedaDest === x.moneda && n(m.recibido) > 0 && n(m.recibido) !== n(m.monto)) r = C[13];
+      else if (m.fecha > HOY) r = C[14];
+      else if (!blank(m.pctP1) && !blank(m.montoP1)) r = C[15];
+      else if (!blank(m.montoP1) && n(m.monto) > 0 && n(m.montoP1) > n(m.monto)) r = C[16];
+      else if ((!blank(m.pctP1) || !blank(m.montoP1)) && (m.tipo !== "Gasto" || x.paraEf !== COMP)) r = C[17];
+      else if (!/^ok/i.test(m.notas || "") && dupCount[dupKey(m)] > 1) r = C[18];
+      x.revisar = r;
+    });
+
+    // ---------- 5. Saldos por cuenta, valorizaciones y cuadre
+    const deltas = {}; Object.keys(acc).forEach((k) => (deltas[k] = []));
+    const nMovCta = {};
+    movs.forEach((x) => {
+      const m = x.m;
+      if (acc[m.cuenta] && m.tipo) { deltas[m.cuenta].push({ f: m.fecha || "", d: m.tipo === "Ingreso" ? n(m.monto) : -n(m.monto) }); nMovCta[m.cuenta] = (nMovCta[m.cuenta] || 0) + 1; }
+      if (m.tipo === "Transferencia" && acc[m.destino]) { deltas[m.destino].push({ f: m.fecha || "", d: x.recibidoEf }); nMovCta[m.destino] = (nMovCta[m.destino] || 0) + 1; }
+    });
+    const valsBy = {}; S.valorizaciones.forEach((v) => { if (v.cuenta && v.fecha) (valsBy[v.cuenta] = valsBy[v.cuenta] || []).push(v); });
+    M.valsBy = valsBy;
+    const A = {};
+    S.cuentas.forEach((c) => {
+      if (!c.nombre || A[c.nombre]) return;
+      const ds = deltas[c.nombre] || [], vs = valsBy[c.nombre] || [];
+      const o = { c, nMov: nMovCta[c.nombre] || 0 };
+      o.ultVal = vs.length ? vs.reduce((a, v) => (v.fecha > a ? v.fecha : a), "") : "";
+      if (o.ultVal) o.saldo = sum(vs.filter((v) => v.fecha === o.ultVal), (v) => v.valor) + sum(ds.filter((e) => e.f > o.ultVal), (e) => e.d);
+      else o.saldo = n(c.saldoInicial) + sum(ds, (e) => e.d);
+      o.saldoAt = (f) => n(c.saldoInicial) + sum(ds.filter((e) => e.f <= f), (e) => e.d);
+      o.calcBanco = ""; o.dif = ""; o.cuadre = "";
+      if (!blank(c.saldoBanco)) {
+        if (o.ultVal) { o.calcBanco = "—"; o.cuadre = "Se mide por valorización"; }
+        else { o.calcBanco = o.saldoAt(c.fechaSaldoBanco || HOY); o.dif = n(c.saldoBanco) - o.calcBanco; o.cuadre = Math.abs(o.dif) < TOL ? "✓ Cuadra" : "✗ No cuadra"; }
+      }
+      o.sinComprobar = !o.cuadre && !o.ultVal && ["Banco", "Ahorro / DPF", "Billetera", "Tarjeta de crédito"].includes(c.tipo) && (Math.abs(o.saldo) > TOL || o.nMov > 0);
+      const tasas = S.tasas.filter((t) => t.cuenta === c.nombre && t.desde && t.desde <= HOY);
+      o.tasa = tasas.length ? tasas.reduce((a, t) => (t.desde >= a.desde ? t : a)).tasa : "";
+      A[c.nombre] = o;
+    });
+    const nameCount = {}; S.cuentas.forEach((c) => { if (c.nombre) nameCount[c.nombre] = (nameCount[c.nombre] || 0) + 1; });
+    M.cuentaRevisar = (c) => {
+      if (!c.nombre) return c.entidad || c.tipo || c.moneda ? "Error: falta el nombre de la cuenta" : "";
+      if (nameCount[c.nombre] > 1) return "Error: nombre de cuenta repetido";
+      if (!c.tipo || !c.moneda || !c.titular) return "Error: faltan Tipo, Moneda o Titular";
+      if (![P1, P2, "Ambos"].includes(c.titular)) return "Error: titular no válido";
+      if (DEBT.includes(c.tipo) && n(c.saldoInicial) > 0) return "Aviso: una deuda debería ir en negativo";
+      if (c.fechaSaldoInicial && movs.some((x) => (x.m.cuenta === c.nombre || (x.m.tipo === "Transferencia" && x.m.destino === c.nombre)) && x.m.fecha && x.m.fecha <= c.fechaSaldoInicial))
+        return "Aviso: hay movimientos con fecha anterior o igual al saldo inicial";
+      return "";
+    };
+    M.A = A;
+    M.saldo = (name) => (A[name] ? A[name].saldo : 0);
+    const cuentasOk = S.cuentas.filter((c) => c.nombre && A[c.nombre] && A[c.nombre].c === c);
+    M.cuentasOk = cuentasOk;
+    M.saldoWhere = (f) => sum(cuentasOk.filter(f), (c) => A[c.nombre].saldo);
+    M.disponible = (cur, who) => M.saldoWhere((c) => c.moneda === cur && LIQ.includes(c.tipo) && (!who || c.titular === who));
+
+    // ---------- 6. Sumas de movimientos
+    M.sumMov = (f, val) => sum(movs.filter(f), val || ((x) => x.m.monto));
+    M.ultimaFecha = movs.reduce((a, x) => (x.m.fecha && x.m.fecha > a ? x.m.fecha : a), "");
+
+    // ---------- 7. Gastos fijos
+    const fj = S.gastosFijos;
+    M.fijos = fj.map((g) => {
+      const o = { g };
+      if (!g.concepto || !g.desde) { o.estado = ""; return o; }
+      const factor = g.frecuencia === "Anual" ? 12 : 1;
+      o.neto = (n(g.monto) - n(g.cubren)) / factor; o.mensual = n(g.monto) / factor;
+      if (g.desde > HOY) o.estado = "Futuro";
+      else {
+        const latest = fj.filter((x) => x.concepto === g.concepto && x.desde && x.desde <= HOY).reduce((a, x) => (x.desde > a ? x.desde : a), "");
+        o.estado = g.desde === latest ? (n(g.monto) === 0 ? "Terminado" : "Sí") : "Histórico";
+      }
+      o.proximo = "";
+      if (o.estado === "Sí" && n(g.dia)) {
+        const [y, mo, d] = HOY.split("-").map(Number), dia = n(g.dia);
+        if (g.frecuencia === "Anual") {
+          const mm = +g.desde.slice(5, 7); let cand = U.dateYMD(y, mm, dia); if (cand < HOY) cand = U.dateYMD(y + 1, mm, dia); o.proximo = cand;
+        } else o.proximo = d <= dia ? U.dateYMD(y, mo, dia) : U.dateYMD(y, mo + 1, dia);
+      }
+      return o;
+    });
+    M.fijoDe = (g) => M.fijos[fj.indexOf(g)] || {};
+    M.fijosTot = (cur, tipo, campo = "mensual", para, estados = ["Sí"]) =>
+      sum(M.fijos.filter((o) => estados.includes(o.estado) && o.g.moneda === cur && o.g.tipo === tipo && (!para || o.g.para === para)), (o) => o[campo]);
+    M.fijosCat = (cat, who) => sum(M.fijos.filter((o) => o.estado === "Sí" && o.g.moneda === "PEN" && o.g.tipo === "Gasto" && o.g.categoria === cat && o.g.para === who), (o) => o.mensual);
+
+    // ---------- 8. Presupuesto (3 bloques: Compartido, P1, P2)
+    const keyB = (who) => (who === COMP ? "comp" : who === P1 ? "p1" : "p2");
+    M.keyB = keyB;
+    M.presupuesto = (mes, who) => S.categorias.gasto.map((c) => {
+      const noap = !!c.noPresupuesto;
+      const pres = noap ? 0 : n((c.presupuesto || {})[keyB(who)]);
+      const gas = M.sumMov((x) => x.m.tipo === "Gasto" && x.m.categoria === c.nombre && x.mes === mes && x.moneda === "PEN" && x.paraEf === who);
+      return { c, noap, pres, gas, fijos: M.fijosCat(c.nombre, who), disp: noap ? "" : pres - gas,
+        pct: noap ? "No aplica" : pres === 0 ? (gas > 0 ? "Sin presup." : "") : gas / pres };
+    });
+    M.presTot = (rows) => {
+      const ok = rows.filter((r) => !r.noap);
+      const pres = sum(ok, (r) => r.pres), gas = sum(ok, (r) => r.gas);
+      return { pres, fijos: sum(ok, (r) => r.fijos), gas, disp: pres - gas, pct: pres ? gas / pres : "" };
+    };
+    M.presCat = (c) => (c.noPresupuesto ? 0 : n(c.presupuesto.comp) + n(c.presupuesto.p1) + n(c.presupuesto.p2));
+    M.ingresosEsperados = () => ({ pen: sum(S.categorias.ingreso, (c) => c.esperadoPEN), usd: sum(S.categorias.ingreso, (c) => c.esperadoUSD) });
+    M.alcanza = (mes) => {
+      const e = M.ingresosEsperados(), pm = PM[mes];
+      const tc = pm && pm.tc !== "" ? pm.tc : 0;
+      const presTotal = sum(M.quienes, (w) => M.presTot(M.presupuesto(mes, w)).pres);
+      const ahorro = M.fijosTot("PEN", "Ahorro", "mensual", null, ["Sí", "Futuro"]);
+      const ing = e.pen + e.usd * tc;
+      return { pen: e.pen, usd: e.usd, tc, ing, presTotal, ahorro, sobra: ing - presTotal - ahorro };
+    };
+
+    // ---------- 9. Fondo de emergencia y metas
+    const mesIni = addMonths(mesSel, -6);
+    const ess = (cur) => M.sumMov((x) => x.m.tipo === "Gasto" && x.moneda === cur && x.esencial && x.mes >= mesIni && x.mes < mesSel);
+    const essPEN = ess("PEN");
+    M.fondo = {
+      meses: n(S.config.fondo.meses),
+      essPEN: essPEN > 0 ? essPEN / 6 : sum(S.categorias.gasto.filter((c) => c.esencial), M.presCat),
+      essUSD: ess("USD") / 6,
+      metaUSD: n(S.config.fondo.metaUSD),
+      tienePEN: M.saldoWhere((c) => c.fondoEmergencia && c.moneda === "PEN"),
+      tieneUSD: M.saldoWhere((c) => c.fondoEmergencia && c.moneda === "USD"),
+    };
+    M.fondo.metaPEN = M.fondo.meses * M.fondo.essPEN;
+    M.fondo.mesesCubiertos = M.fondo.essPEN ? M.fondo.tienePEN / M.fondo.essPEN : 0;
+    M.fondo.avancePEN = M.fondo.metaPEN ? Math.min(M.fondo.tienePEN / M.fondo.metaPEN, 1) : 0;
+    M.fondo.avanceUSD = M.fondo.metaUSD ? Math.min(M.fondo.tieneUSD / M.fondo.metaUSD, 1) : "";
+    M.metas = S.metas.map((g) => {
+      const o = { g };
+      if (!g.nombre) return o;
+      if (g.cuenta) { const a = acc[g.cuenta]; o.ahorrado = !a ? "Cuenta no existe" : a.moneda !== g.moneda ? "Moneda distinta" : M.saldo(g.cuenta); }
+      else o.ahorrado = n(g.manual);
+      const ok = typeof o.ahorrado === "number";
+      o.avance = ok && n(g.objetivo) ? Math.min(o.ahorrado / n(g.objetivo), 1) : "";
+      o.falta = ok ? Math.max(n(g.objetivo) - o.ahorrado, 0) : "";
+      o.meses = g.fecha ? Math.max(mIdx(g.fecha) - HOYN, 0) : "";
+      o.mensual = o.falta === "" || o.meses === "" ? "" : o.meses <= 0 ? o.falta : o.falta / o.meses;
+      o.estado = !g.moneda ? "Error: falta la moneda" : !ok ? "Error: " + o.ahorrado : o.falta === 0 ? "✓ Lograda" : o.meses === "" ? "En curso" : o.meses <= 0 ? "Vencida" : "En curso";
+      return o;
+    });
+    M.metaDe = (g) => M.metas[S.metas.indexOf(g)] || {};
+
+    // ---------- 10. Planes de pago
+    M.planes = S.planes.map((p) => {
+      const o = { p };
+      if (!p.nombre) return o;
+      const a = acc[p.cuentaDestino];
+      o.moneda = a ? a.moneda : "?";
+      o.pagado = a ? M.saldo(p.cuentaDestino) : 0;
+      o.falta = Math.max(n(p.objetivo) - o.pagado, 0);
+      o.avance = n(p.objetivo) ? Math.min(o.pagado / n(p.objetivo), 1) : "";
+      o.suma = sum(S.planPagos.filter((x) => x.plan === p.nombre), (x) => x.monto);
+      o.revisar = !a ? "Error: la cuenta destino no existe en Cuentas" : Math.abs(o.suma - n(p.objetivo)) > TOL ? "Aviso: los pagos suman distinto al objetivo" : "";
+      return o;
+    });
+    M.planDe = (p) => M.planes[S.planes.indexOf(p)] || {};
+    const planPagado = (nombre) => { const o = M.planes.find((x) => x.p.nombre === nombre); return o ? o.pagado : 0; };
+    M.planPagos = S.planPagos.map((x) => {
+      const o = { x };
+      if (!x.plan || !x.fecha) { o.estado = ""; return o; }
+      o.acum = sum(S.planPagos.filter((y) => y.plan === x.plan && y.fecha && y.fecha <= x.fecha), (y) => y.monto);
+      o.estado = planPagado(x.plan) >= o.acum - TOL ? "✓ Pagado" : x.fecha < HOY ? "Vencido" : "Pendiente";
+      o.dias = o.estado === "✓ Pagado" ? "" : U.diffDays(x.fecha, HOY);
+      o.saldoFuente = x.fuente ? (acc[x.fuente] ? M.saldo(x.fuente) : "?") : "";
+      return o;
+    });
+    M.pagoDe = (x) => M.planPagos[S.planPagos.indexOf(x)] || {};
+    M.planes.forEach((o) => {
+      if (!o.p.nombre) return;
+      const pend = M.planPagos.filter((y) => y.x.plan === o.p.nombre && y.estado && y.estado !== "✓ Pagado");
+      o.pendientes = pend.length;
+      o.proximo = pend.length ? pend.reduce((a, y) => (y.x.fecha < a ? y.x.fecha : a), "9999") : "";
+      o.montoProx = o.proximo ? sum(pend.filter((y) => y.x.fecha === o.proximo), (y) => y.x.monto) : "";
+    });
+    const planSel = M.planes.find((o) => o.p.nombre === S.config.planSaldos) || M.planes.find((o) => o.p.nombre) || { pagado: 0, falta: 0, p: {} };
+    M.depa = { plan: planSel, guardado: M.saldoWhere((c) => c.uso === "Ahorro depa" && c.moneda === "PEN"),
+      inmueble: M.saldoWhere((c) => c.tipo === "Inmueble" && c.moneda === "PEN") };
+    M.depa.dif = M.depa.guardado - n(planSel.falta);
+
+    // ---------- 11. Inversiones
+    const mesStart = mesSel + "-01", mesEnd = eom(mesSel);
+    M.inversiones = S.inversiones.filter(Boolean).map((name) => {
+      const c = acc[name], o = { name };
+      if (!c) { o.error = "?"; return o; }
+      o.entidad = c.entidad; o.moneda = c.moneda; o.titular = c.titular;
+      const vs = valsBy[name] || [];
+      o.metodo = vs.length ? "Valorización" : "Intereses cobrados";
+      const tin = (f) => M.sumMov((x) => x.m.tipo === "Transferencia" && x.m.destino === name && f(x), (x) => x.recibidoEf);
+      const tout = (f) => M.sumMov((x) => x.m.tipo === "Transferencia" && x.m.cuenta === name && f(x));
+      o.aportes = n(c.saldoInicial) + tin(() => true) - tout(() => true);
+      o.valor = M.saldo(name);
+      const ints = (f) => M.sumMov((x) => x.m.tipo === "Ingreso" && x.m.cuenta === name && x.m.categoria === INTERES_CAT && f(x));
+      o.ganancia = o.metodo === "Valorización" ? o.valor - o.aportes : ints(() => true);
+      o.rent = o.aportes > 0 ? o.ganancia / o.aportes : "";
+      if (o.metodo === "Intereses cobrados") o.mes = ints((x) => x.mes === mesSel);
+      else {
+        const ds = vs.filter((v) => v.fecha < mesStart).reduce((a, v) => (v.fecha > a ? v.fecha : a), "");
+        const de = vs.filter((v) => v.fecha <= mesEnd).reduce((a, v) => (v.fecha > a ? v.fecha : a), "");
+        if (!ds || !de || de < mesStart) o.mes = "Falta valorización";
+        else {
+          const vAt = (f) => sum(vs.filter((v) => v.fecha === f), (v) => v.valor);
+          const between = (x) => x.m.fecha > ds && x.m.fecha <= de;
+          o.mes = vAt(de) - vAt(ds) - (tin(between) - tout(between));
+        }
+      }
+      o.tasa = A[name] ? A[name].tasa : "";
+      return o;
+    });
+
+    // ---------- 12. Tasas
+    M.tasas = S.tasas.map((t) => {
+      const o = { t };
+      const prev = S.tasas.filter((x) => x.cuenta === t.cuenta && x.desde && t.desde && x.desde < t.desde);
+      o.anterior = prev.length ? prev.reduce((a, x) => (x.desde > a.desde ? x : a)).tasa : "";
+      o.cambio = o.anterior === "" || blank(t.tasa) ? "" : n(t.tasa) - n(o.anterior);
+      o.tendencia = o.cambio === "" ? "" : o.cambio > 0 ? "▲ Subió" : o.cambio < 0 ? "▼ Bajó" : "= Igual";
+      return o;
+    });
+    M.tasaDe = (t) => M.tasas[S.tasas.indexOf(t)] || {};
+
+    // ---------- 13. Deudas
+    const proxPago = (dia) => { if (!n(dia)) return ""; const [y, mo, d] = HOY.split("-").map(Number); return d <= n(dia) ? U.dateYMD(y, mo, n(dia)) : U.dateYMD(y, mo + 1, n(dia)); };
+    M.tarjetas = S.tarjetas.map((t) => {
+      const o = { t }, c = acc[t.cuenta];
+      if (!t.cuenta) return o;
+      o.entidad = c ? c.entidad : "?"; o.moneda = c ? c.moneda : "?"; o.titular = c ? c.titular : "";
+      o.deuda = Math.max(-M.saldo(t.cuenta), 0);
+      o.cuotas = sum(movs.filter((x) => x.m.cuenta === t.cuenta), (x) => x.cuotasPend);
+      o.porPagar = Math.max(o.deuda - o.cuotas, 0);
+      o.disponible = n(t.linea) ? Math.max(n(t.linea) - o.deuda, 0) : "";
+      o.uso = n(t.linea) ? o.deuda / n(t.linea) : "";
+      o.proximo = proxPago(t.diaPago);
+      o.revisar = !c ? "Error: la tarjeta no existe en Cuentas" : c.tipo !== "Tarjeta de crédito" ? "Error: la cuenta no es de tipo Tarjeta de crédito" : o.cuotas > o.deuda + TOL ? "Error: cuotas pendientes mayores que la deuda" : "";
+      return o;
+    });
+    M.tarjetaDe = (t) => M.tarjetas[S.tarjetas.indexOf(t)] || {};
+    M.compromisoCuotas = [0, 1, 2, 3, 4, 5].map((k) => {
+      const mi = HOYN + k, sel = movs.filter((x) => x.cuota > 0 && mi - x.mesN >= 1 && mi - x.mesN <= n(x.m.cuotas));
+      return { mes: U.ymFromIdx(mi), n: sel.length, pen: sum(sel.filter((x) => x.moneda === "PEN"), (x) => x.cuota), usd: sum(sel.filter((x) => x.moneda === "USD"), (x) => x.cuota) };
+    });
+    M.prestamos = S.prestamos.map((p) => {
+      const o = { p }, c = acc[p.cuenta];
+      if (!p.cuenta) return o;
+      o.entidad = c ? c.entidad : "?"; o.moneda = c ? c.moneda : "?";
+      o.saldo = Math.max(-M.saldo(p.cuenta), 0);
+      const r = blank(p.tea) ? "" : Math.pow(1 + n(p.tea), 1 / 12) - 1;
+      o.interesMes = r === "" ? "" : o.saldo * r;
+      o.meses = "";
+      if (r !== "" && n(p.cuota) > 0) {
+        if (o.saldo === 0) o.meses = 0;
+        else if (r === 0) o.meses = Math.ceil(o.saldo / n(p.cuota));
+        else if (r * o.saldo >= n(p.cuota)) o.meses = "No alcanza";
+        else o.meses = Math.ceil(-Math.log(1 - (r * o.saldo) / n(p.cuota)) / Math.log(1 + r));
+      }
+      o.proximo = proxPago(p.diaPago);
+      return o;
+    });
+    M.prestamoDe = (p) => M.prestamos[S.prestamos.indexOf(p)] || {};
+    M.deudaTotal = (cur) => -M.saldoWhere((c) => c.moneda === cur && A[c.nombre].saldo < 0);
+
+    // ---------- 14. Pareja y lo compartido
+    const inMes = (mes) => (x) => !mes || x.mes === mes;
+    M.deuda = (cur, mes) => M.sumMov((x) => x.monedaPareja === cur && inMes(mes)(x), (x) => x.efecto);
+    M.deudaMsg = (v) => (Math.abs(v) < TOL ? "Están a mano" : v > 0 ? P2 + " le debe a " + P1 : P1 + " le debe a " + P2);
+    M.deudaPara = (v, yo) => { // desde el punto de vista de "yo"
+      if (Math.abs(v) < TOL) return { txt: "Están a mano", signo: 0 };
+      const otro = yo === P1 ? P2 : P1, s = yo === P1 ? v : -v;
+      return s > 0 ? { txt: otro + " te debe", signo: 1 } : { txt: "Le debes a " + otro, signo: -1 };
+    };
+    M.comp = (mes, cur = "PEN") => {
+      const f = (x) => x.m.tipo === "Gasto" && x.moneda === cur && x.paraEf === COMP && inMes(mes)(x);
+      return { total: M.sumMov(f), pag1: M.sumMov((x) => f(x) && x.pagoEf === P1), pag2: M.sumMov((x) => f(x) && x.pagoEf === P2),
+        pagC: M.sumMov((x) => f(x) && x.pagoEf === "Común"), toca1: M.sumMov(f, (x) => x.parteP1), toca2: M.sumMov(f, (x) => x.parteP2) };
+    };
+    // Libreta: todo lo que cambia lo que se deben, con el saldo acumulado por moneda
+    const lib = movs.filter((x) => Math.abs(n(x.efecto)) > 0).slice().sort((a, b) => (a.m.fecha < b.m.fecha ? -1 : a.m.fecha > b.m.fecha ? 1 : a.i - b.i));
+    const run = { PEN: 0, USD: 0 };
+    M.libreta = lib.map((x) => { run[x.monedaPareja] = (run[x.monedaPareja] || 0) + x.efecto; return { x, saldo: run[x.monedaPareja] }; }).reverse();
+    const cDepa = S.config.pareja.cuentaDepa, cHip = S.config.pareja.cuentaHipoteca;
+    M.aportes = (cur, who) => M.sumMov((x) => x.m.tipo === "Transferencia" && x.moneda === cur && x.pagoEf === who && ((cDepa && x.m.destino === cDepa) || (cHip && x.m.destino === cHip)));
+
+    // ---------- 15. Vista de cada persona
+    M.persona = (who, mes) => {
+      const r = {};
+      ["PEN", "USD"].forEach((cur) => {
+        const ing = M.sumMov((x) => x.m.tipo === "Ingreso" && x.moneda === cur && x.paraEf === who && x.mes === mes);
+        const gas = M.sumMov((x) => x.m.tipo === "Gasto" && x.moneda === cur && x.mes === mes, (x) => M.parte(x, who));
+        r[cur] = { ing, gas, aho: ing - gas, disp: M.disponible(cur, who), deuda: M.deuda(cur) };
+      });
+      r.cats = S.categorias.gasto.map((c) => {
+        const base = (x) => x.m.tipo === "Gasto" && x.m.categoria === c.nombre && x.mes === mes;
+        const per = M.sumMov((x) => base(x) && x.moneda === "PEN" && x.paraEf === who, (x) => M.parte(x, who));
+        const com = M.sumMov((x) => base(x) && x.moneda === "PEN" && x.paraEf === COMP, (x) => M.parte(x, who));
+        const pres = c.noPresupuesto ? 0 : n(c.presupuesto[keyB(who)]);
+        return { c, per, com, tot: per + com, pres, disp: pres - per, usd: M.sumMov((x) => base(x) && x.moneda === "USD", (x) => M.parte(x, who)) };
+      });
+      r.grupos = S.categorias.grupos.map((g) => {
+        const cs = r.cats.filter((k) => k.c.grupo === g);
+        return { g, tot: sum(cs, (k) => k.tot), pres: sum(cs, (k) => k.pres) + sum(cs, (k) => (k.c.noPresupuesto ? 0 : n(k.c.presupuesto.comp))) / 2 };
+      });
+      r.ingresos = S.categorias.ingreso.map((c) => ({ c, pen: M.sumMov((x) => x.m.tipo === "Ingreso" && x.m.categoria === c.nombre && x.moneda === "PEN" && x.paraEf === who && x.mes === mes),
+        usd: M.sumMov((x) => x.m.tipo === "Ingreso" && x.m.categoria === c.nombre && x.moneda === "USD" && x.paraEf === who && x.mes === mes) }));
+      return r;
+    };
+
+    // ---------- 16. Resumen de los dos (lo que se pasan entre ustedes no cuenta)
+    const esGastoReal = (x) => x.m.tipo === "Gasto" && x.m.categoria !== PAREJA_G;
+    const esIngresoReal = (x) => x.m.tipo === "Ingreso" && x.m.categoria !== PAREJA_I;
+    M.ingresosMes = (cur, mes) => M.sumMov((x) => esIngresoReal(x) && x.moneda === cur && x.mes === mes);
+    M.gastosMes = (cur, mes) => M.sumMov((x) => esGastoReal(x) && x.moneda === cur && x.mes === mes);
+    M.gruposMes = (mes) => S.categorias.grupos.map((g) => ({ g,
+      gas: M.sumMov((x) => esGastoReal(x) && x.grupo === g && x.moneda === "PEN" && x.mes === mes),
+      usd: M.sumMov((x) => esGastoReal(x) && x.grupo === g && x.moneda === "USD" && x.mes === mes),
+      pres: sum(S.categorias.gasto.filter((c) => c.grupo === g), M.presCat) }));
+    M.topCats = (mes, k = 8) => S.categorias.gasto.filter((c) => c.nombre !== PAREJA_G)
+      .map((c) => ({ c: c.nombre, v: M.sumMov((x) => x.m.tipo === "Gasto" && x.m.categoria === c.nombre && x.moneda === "PEN" && x.mes === mes) }))
+      .filter((r) => r.v > 0).sort((a, b) => b.v - a.v).slice(0, k);
+
+    // ---------- 17. Hipoteca (simulador, método francés)
+    M.hipoteca = () => {
+      const h = S.config.hipoteca;
+      const monto = Math.max(n(h.valor) - n(h.inicial), 0);
+      const tem = Math.pow(1 + n(h.tea), 1 / 12) - 1, N = n(h.plazoAnios) * 12;
+      const cuota = N > 0 ? r2(tem === 0 ? monto / N : (monto * tem) / (1 - Math.pow(1 + tem, -N))) : 0;
+      const rows = []; let saldo = monto, k = 1;
+      const pre = {}; (h.prepagos || []).forEach((p) => { if (n(p.n)) pre[n(p.n)] = (pre[n(p.n)] || 0) + n(p.monto); });
+      while (saldo > TOL && k <= 360 && monto > 0) {
+        const int = r2(saldo * tem);
+        const amort = k >= N ? saldo : Math.min(r2(cuota - int), saldo);
+        const prep = Math.min(n(h.extraMensual) + (pre[k] || 0), saldo - amort);
+        const des = r2(saldo * n(h.desgravamenMensual)), seg = r2((n(h.valor) * n(h.seguroInmuebleAnual)) / 12);
+        const fecha = h.primeraCuota ? (() => { const [y, m, d] = h.primeraCuota.split("-").map(Number); return U.dateYMD(y, m + k - 1, d); })() : "";
+        const fin = r2(saldo - amort - prep);
+        rows.push({ k, fecha, saldo, int, amort, des, seg, cuotaMes: r2(int + amort + des + seg), prep, fin });
+        saldo = fin; k++;
+      }
+      const totInt = sum(rows, (r) => r.int), totSeg = sum(rows, (r) => r.des + r.seg);
+      return { monto, tem, N, cuota, rows, totInt, totSeg, totPagado: sum(rows, (r) => r.cuotaMes + r.prep), meses: rows.length,
+        ahorroMeses: N - rows.length, ahorroInt: Math.max(r2(cuota * N - monto) - totInt, 0), primera: rows[0] ? rows[0].cuotaMes : 0 };
+    };
+
+    // ---------- 18. Control (mismos 17 controles del Excel)
+    const cnt = (arr, f) => arr.filter(f).length;
+    const pmVals = Object.values(PM);
+    const c35 = U.addDays(HOY, -35);
+    const gastoTot = (cur) => sum(movs.filter((x) => x.m.tipo === "Gasto" && x.moneda === cur), (x) => x.m.monto);
+    const parteTot = (cur) => sum(movs.filter((x) => x.m.tipo === "Gasto" && x.moneda === cur), (x) => n(x.parteP1) + n(x.parteP2));
+    const presBajo = sum(M.quienes, (w) => cnt(M.presupuesto(mesSel, w), (p) => !p.noap && p.pres < p.fijos - TOL));
+    M.controles = [
+      { k: "E", t: "Errores en movimientos", v: cnt(movs, (x) => x.revisar.startsWith("Error")), tip: "Movimientos → filtro 'Con problemas'.", go: "movimientos?f=problemas" },
+      { k: "E", t: "Errores en cuentas", v: cnt(cuentasOk, (c) => M.cuentaRevisar(c).startsWith("Error")), tip: "Cuentas → mira las marcadas en rojo.", go: "cuentas" },
+      { k: "E", t: "Cuentas que NO cuadran con el banco", v: cnt(cuentasOk, (c) => A[c.nombre].cuadre === "✗ No cuadra"), tip: "Cuentas → la diferencia es un movimiento que falta o sobra.", go: "cuentas" },
+      { k: "E", t: "Errores en reglas de reparto", v: cnt(S.reglasReparto, (r) => (r.regla === "Fijo" && blank(r.pctP1)) || (r.regla && !r.desde) || (r.desde && !r.regla)), tip: "Compartido → Reglas: 'Fijo' sin %, o fila sin fecha / sin regla.", go: "compartido" },
+      { k: "E", t: "Errores en tarjetas", v: cnt(M.tarjetas, (o) => (o.revisar || "").startsWith("Error")), tip: "Deudas → tarjetas marcadas.", go: "deudas" },
+      { k: "E", t: "Errores en metas", v: cnt(M.metas, (o) => (o.estado || "").startsWith("Error")), tip: "Metas → estado.", go: "metas" },
+      { k: "Z", t: "Reparto en soles: partes − gastos (debe ser 0)", v: r2(parteTot("PEN") - gastoTot("PEN")), tip: "Si no es 0, algún gasto tiene 'De quién es' inválido.", go: "movimientos?f=problemas" },
+      { k: "Z", t: "Reparto en dólares: partes − gastos (debe ser 0)", v: r2(parteTot("USD") - gastoTot("USD")), tip: "Si no es 0, algún gasto tiene 'De quién es' inválido.", go: "movimientos?f=problemas" },
+      { k: "A", t: "Avisos en movimientos (pueden estar bien)", v: cnt(movs, (x) => x.revisar.startsWith("Aviso")), tip: "Posibles duplicados (escribe OK al inicio de Notas), fechas futuras, comisiones.", go: "movimientos?f=problemas" },
+      { k: "A", t: "Avisos en cuentas", v: cnt(cuentasOk, (c) => M.cuentaRevisar(c).startsWith("Aviso")), tip: "Ej.: movimientos anteriores al saldo inicial.", go: "cuentas" },
+      { k: "A", t: "Meses con ingresos en US$ sin ningún cambio registrado", v: cnt(pmVals, (r) => r.base.startsWith("Sin cambios")), tip: "Registra sus cambios de moneda para que el % proporcional sea exacto.", go: "compartido" },
+      { k: "E", t: "Errores en planes de pago", v: cnt(M.planes, (o) => (o.revisar || "").startsWith("Error")), tip: "Planes → marcados en rojo.", go: "planes" },
+      { k: "A", t: "Pagos de planes vencidos y no cubiertos", v: cnt(M.planPagos, (o) => o.estado === "Vencido"), tip: "Planes → ¿ya pagaste? registra la transferencia, o corrige la fecha.", go: "planes" },
+      { k: "A", t: "Avisos en planes (los pagos no suman el objetivo)", v: cnt(M.planes, (o) => (o.revisar || "").startsWith("Aviso")), tip: "Planes → ajusta montos u objetivo.", go: "planes" },
+      { k: "A", t: "Inversiones sin valor actualizado en más de 35 días", v: cnt(cuentasOk, (c) => c.tipo === "Inversión" && (!A[c.nombre].ultVal || A[c.nombre].ultVal < c35)), tip: "Inversiones → anota el valor de la app (1 vez al mes basta).", go: "inversiones" },
+      { k: "A", t: "Categorías con presupuesto menor que sus gastos fijos", v: presBajo, tip: "Presupuesto → sube el presupuesto de esas categorías (salen en naranja).", go: "presupuesto" },
+      { k: "A", t: "Cuentas sin comprobar contra el banco", v: cnt(cuentasOk, (c) => A[c.nombre].sinComprobar), tip: "Cuentas → anota el saldo que muestra el banco.", go: "cuentas" },
+      { k: "A", t: "Movimientos importados por revisar", v: cnt(movs, (x) => x.m.porRevisar), tip: "Movimientos → filtro 'Por revisar' y apruébalos.", go: "movimientos?f=revisar" },
+    ];
+    M.controles.forEach((c) => (c.ok = c.k === "Z" ? Math.abs(c.v) < TOL : c.v === 0));
+    M.nErrores = cnt(M.controles, (c) => !c.ok && c.k !== "A");
+    M.nAvisos = cnt(M.controles, (c) => !c.ok && c.k === "A");
+    M.estado = M.nErrores === 0 ? "✓ Todo cuadra" : "✗ " + M.nErrores + " control(es) por corregir";
+
+    // ---------- 19. Saldos por persona
+    M.resumenPersona = (who) => {
+      const f = (cur, tipos) => M.saldoWhere((c) => c.titular === who && c.moneda === cur && tipos.includes(c.tipo));
+      const o = {};
+      ["PEN", "USD"].forEach((cur) => {
+        o[cur] = { banco: f(cur, BANK), inv: f(cur, ["Inversión"]), tarj: f(cur, ["Tarjeta de crédito"]), prest: f(cur, ["Préstamo"]), otros: f(cur, ["Otro"]) };
+        o[cur].disp = o[cur].banco + o[cur].inv + o[cur].tarj;
+      });
+      return o;
+    };
+    return M;
+  }
+
+  window.Calc = { compute, BANK, DEBT, LIQ, PAREJA_G, PAREJA_I };
+})();
