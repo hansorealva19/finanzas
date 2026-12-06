@@ -4,10 +4,10 @@ window.DATOS_INICIALES = {
  "config": {
   "version": 2,
   "personas": {
-   "p1": "Hans",
-   "p2": "Fiorella"
+   "p1": "Persona 1",
+   "p2": "Persona 2"
   },
-  "mesSel": "2026-11",
+  "mesSel": "",
   "fondo": {
    "meses": 6,
    "metaUSD": 0
@@ -539,12 +539,12 @@ window.DATOS_INICIALES = {
   "Uso diario",
   "Sueldo",
   "Ahorro",
-  "Ahorro depa",
+  "Ahorro para un proyecto",
   "CTS",
   "Inversión",
   "Tarjeta",
   "Deuda",
-  "Depa",
+  "Inmueble",
   "Otro"
  ],
  "cuentas": [],
@@ -565,5 +565,6 @@ window.DATOS_INICIALES = {
  "tasas": [],
  "inversiones": [],
  "tarjetas": [],
- "prestamos": []
+ "prestamos": [],
+ "hipotecas": []
 };
