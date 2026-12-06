@@ -35,7 +35,7 @@
     return `<span class="${m.tipo === "Ingreso" ? "pos" : "neg"}">${m.tipo === "Ingreso" ? "+" : "−"}${esc(money(v, x.moneda, { dash: false }))}</span>`;
   };
   // Un movimiento como fila de lista
-  VH.movItem = (x, M) => {
+  VH.movItem = (x, M, quien) => {
     const m = x.m;
     const tit = m.descripcion || m.categoria || "(sin descripción)";
     let sub = esc(m.categoria || "") + " · " + esc(m.cuenta || "");
@@ -43,8 +43,9 @@
     const chips = [];
     if (m.tipo === "Gasto" || m.tipo === "Ingreso") {
       const tit2 = (VH.ctaDe(m.cuenta).titular || "");
-      if (x.paraEf === "Compartido") chips.push(VH.chip("Compartido", "Compartido" + (x.regla && x.regla !== "50/50" ? " · " + (x.regla.startsWith("Acordado") ? money(x.parteP1, x.moneda) + " / " + money(x.parteP2, x.moneda) : x.regla) : "")));
-      else if (x.paraEf !== tit2) chips.push(VH.chip(x.paraEf, "De " + x.paraEf));
+      if (x.paraEf === "Compartido") chips.push(VH.chip("Compartido", "Compartido" + (quien && quien !== "Compartido" && m.tipo === "Gasto" ? " · le toca " + money(M.parte(x, quien), x.moneda)
+        : x.regla && x.regla !== "50/50" ? " · " + (x.regla.startsWith("Acordado") ? money(x.parteP1, x.moneda) + " / " + money(x.parteP2, x.moneda) : x.regla) : "")));
+      else if (x.paraEf !== tit2) chips.push(VH.chip(x.paraEf, "De " + x.paraEf + (tit2 && tit2 !== "Ambos" ? " · pagó " + tit2 : "")));
     }
     if (m.categoria === "Liquidación pareja") chips.push(VH.chip("Compartido", "Saldar deuda"));
     if (x.tercero > 0) chips.push(`<span class="badge b-ok">↩ ${esc(m.tercero)} devuelve ${esc(money(x.tercero, x.moneda))}</span>`);
@@ -86,7 +87,7 @@
     let last = null;
     xs.forEach((x) => {
       if (opts.agrupar !== false && x.m.fecha !== last) { last = x.m.fecha; box.append(h("div", { class: "mv-dia" }, U.fdia(x.m.fecha))); }
-      box.append(VH.movItem(x, M));
+      box.append(VH.movItem(x, M, opts.quien));
     });
     if (!xs.length) box.append(UI.empty(opts.empty || "No hay movimientos."));
     return box;
@@ -204,30 +205,59 @@
     if (F.mes === null) F.mes = M.mesSel;
     const meses = [...new Set(M.movs.map((x) => x.mes).filter(Boolean))].sort().reverse();
     const q = (F.q || "").toLowerCase();
-    let rows = VH.ordenar(M.movs).filter((x) => (!F.mes || x.mes === F.mes) && (!F.cuenta || x.m.cuenta === F.cuenta || x.m.destino === F.cuenta) && (!F.tipo || x.m.tipo === F.tipo)
-      && (!F.quien || (F.quien === "Compartido" ? x.paraEf === "Compartido" : x.paraEf === F.quien || (x.paraEf === "Compartido" && x.m.tipo === "Gasto" && M.parte(x, F.quien) > 0)))
+    if (F.quien && ![M.P1, M.P2, "Compartido"].includes(F.quien)) F.quien = "";
+    const base = VH.ordenar(M.movs).filter((x) => (!F.mes || x.mes === F.mes) && (!F.cuenta || x.m.cuenta === F.cuenta || x.m.destino === F.cuenta) && (!F.tipo || x.m.tipo === F.tipo)
       && (F.f !== "problemas" || x.revisar) && (F.f !== "revisar" || x.m.porRevisar)
       && (!q || [x.m.descripcion, x.m.categoria, x.m.notas, x.m.cuenta, x.m.destino, String(x.m.monto)].some((s) => (s || "").toLowerCase().includes(q))));
+    // Pestañas: de quién es cada movimiento (para quién era el gasto / de quién es la cuenta)
+    const esComp = (x) => x.paraEf === "Compartido";
+    const suParte = (x, w) => esComp(x) && x.m.tipo === "Gasto" && M.parte(x, w) > 0;
+    const deQuien = (x, w) => !w ? true : w === "Compartido" ? esComp(x) : x.paraEf === w || (F.conComp && suParte(x, w));
+    const rows = base.filter((x) => deQuien(x, F.quien));
+    const cuenta = (w) => base.filter((x) => deQuien(x, w)).length;
     const set = (k) => (v) => { F[k] = v; F.lim = 80; App.render(); };
     const sel = (k, opts, ph) => h("select", { class: "fsel" + (F[k] ? " on" : ""), onchange: (e) => set(k)(e.target.value) }, h("option", { value: "" }, ph), ...opts.map((o) => { const [v, l] = Array.isArray(o) ? o : [o, o]; return h("option", { value: v, selected: v === F[k] }, l); }));
     const search = h("input", { type: "search", class: "fsearch", placeholder: "🔎 Buscar (descripción, monto…)", value: F.q || "" });
     search.addEventListener("change", (e) => set("q")(e.target.value));
     const nRev = M.movs.filter((x) => x.m.porRevisar).length, nProb = M.movs.filter((x) => x.revisar).length;
-    const tot = (cur, tipo) => sum(rows.filter((x) => x.moneda === cur && x.m.tipo === tipo), (x) => x.m.monto);
-    const resumen = ["PEN", "USD"].map((cur) => { const g = tot(cur, "Gasto"), i = tot(cur, "Ingreso"); return g || i ? `<span>${cur === "PEN" ? "S/" : "US$"}: <b class="pos">+${U.num(i)}</b> <b class="neg">−${U.num(g)}</b></span>` : ""; }).join("");
+    const simb = (cur) => (cur === "PEN" ? "S/" : "US$");
+    const W = F.quien;
+    // Ingresos sin devoluciones y gastos sin lo que pagan terceros (lo mismo que usa el presupuesto)
+    const resumen = ["PEN", "USD"].map((cur) => {
+      const rr = base.filter((x) => x.moneda === cur);
+      if (W === "Compartido") {
+        const cs = rr.filter((x) => esComp(x) && x.m.tipo === "Gasto"), g = sum(cs, (x) => x.montoG);
+        return g ? `<span>${simb(cur)}: gastos compartidos <b class="neg">−${U.num(g)}</b> <small>(${esc(M.P1)} ${U.num(sum(cs, (x) => M.parte(x, M.P1)))} · ${esc(M.P2)} ${U.num(sum(cs, (x) => M.parte(x, M.P2)))})</small></span>` : "";
+      }
+      if (W) {
+        const i = sum(rr.filter((x) => x.m.tipo === "Ingreso" && x.paraEf === W), (x) => x.monto);
+        const g = sum(rr.filter((x) => x.m.tipo === "Gasto" && x.paraEf === W), (x) => x.montoG);
+        const c = sum(rr.filter((x) => suParte(x, W)), (x) => M.parte(x, W));
+        return i || g || c ? `<span>${simb(cur)}: ingresos <b class="pos">+${U.num(i)}</b> · gastos propios <b class="neg">−${U.num(g)}</b>${c ? ` · su parte de compartidos <b class="neg">−${U.num(c)}</b>` : ""}</span>` : "";
+      }
+      const i = sum(rr.filter((x) => x.m.tipo === "Ingreso"), (x) => x.monto), g = sum(rr.filter((x) => x.m.tipo === "Gasto"), (x) => x.montoG);
+      return g || i ? `<span>${simb(cur)}: <b class="pos">+${U.num(i)}</b> <b class="neg">−${U.num(g)}</b></span>` : "";
+    }).join("");
+    const tabs = h("div", { class: "seg mv-tabs" }, ...[["", "Todos"], [M.P1, M.P1], [M.P2, M.P2], ["Compartido", "Compartidos"]].map(([v, l]) =>
+      h("button", { type: "button", class: F.quien === v ? "on" : "", onclick: () => set("quien")(v) }, l, h("small", { class: "tab-n" }, String(cuenta(v))))));
+    const ayudaTab = !W ? null : W === "Compartido"
+      ? h("p", { class: "muted mv-ayuda" }, "Lo de los dos: gastos que se reparten según su regla y movimientos de cuentas en común (depa, préstamo).")
+      : h("div", { class: "mv-ayuda" }, h("span", { class: "muted" }, `Lo de ${W}: sus cuentas, ingresos y gastos (aunque los haya pagado el otro). `),
+        h("button", { type: "button", class: "fchip" + (F.conComp ? " on" : ""), onclick: () => set("conComp")(!F.conComp) }, F.conComp ? "✓ Incluye su parte de compartidos" : "+ Incluir su parte de compartidos"));
     const vis = rows.slice(0, F.lim);
     return VH.page(null,
+      tabs, ayudaTab,
       h("div", { class: "filters" }, search,
         h("div", { class: "frow" },
-          sel("mes", meses.map((mm) => [mm, fmonth(mm)]), "Todos los meses"), sel("quien", [M.P1, M.P2, "Compartido"].map((w) => [w, w === "Compartido" ? "Compartido" : "De " + w]), "De todos"),
+          sel("mes", meses.map((mm) => [mm, fmonth(mm)]), "Todos los meses"),
           sel("tipo", ["Gasto", "Ingreso", "Transferencia"], "Todo tipo"), sel("cuenta", VH.cuentasNombres(), "Todas las cuentas")),
         h("div", { class: "frow chips" },
           h("button", { class: "fchip" + (F.f === "problemas" ? " on" : ""), onclick: () => set("f")(F.f === "problemas" ? "" : "problemas") }, `⚠ Con problemas (${nProb})`),
           h("button", { class: "fchip" + (F.f === "revisar" ? " on" : ""), onclick: () => set("f")(F.f === "revisar" ? "" : "revisar") }, `📥 Por revisar (${nRev})`),
           nRev ? h("button", { class: "fchip", onclick: () => { if (confirm("¿Aprobar los " + nRev + " movimientos por revisar?")) Store.change((s) => s.movimientos.forEach((m) => (m.porRevisar = false))); } }, "✓ Aprobar todos") : null,
-          (F.q || F.quien || F.tipo || F.cuenta || F.f || F.mes !== M.mesSel) ? h("button", { class: "fchip", onclick: () => { Object.assign(F, { q: "", quien: "", tipo: "", cuenta: "", f: "", mes: M.mesSel }); App.render(); } }, "✕ Limpiar") : null)),
+          (F.q || F.tipo || F.cuenta || F.f || F.mes !== M.mesSel) ? h("button", { class: "fchip", onclick: () => { Object.assign(F, { q: "", tipo: "", cuenta: "", f: "", mes: M.mesSel }); App.render(); } }, "✕ Limpiar filtros") : null)),
       h("div", { class: "mv-res", html: `<span>${rows.length} movimientos</span>${resumen}` }),
-      VH.movLista(vis, M, { empty: "No hay movimientos con esos filtros." }),
+      VH.movLista(vis, M, { empty: "No hay movimientos con esos filtros.", quien: F.quien }),
       rows.length > vis.length ? h("button", { class: "btn wide", onclick: () => { F.lim += 120; App.render(); } }, `Ver más (${rows.length - vis.length})`) : null);
   };
 
