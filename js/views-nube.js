@@ -24,10 +24,10 @@
     const olvide = h("button", { class: "linkbtn", type: "button", onclick: (e) => ocupado(e.target, m, async () => {
       if (!email.value.trim()) throw new Error("Escribe tu correo arriba y vuelve a tocar 'Olvidé mi contraseña'.");
       await Nube.olvide(email.value);
-      m.textContent = "Si el correo está registrado, te llegará un enlace para elegir una contraseña nueva (revisa spam). Si no llega, pídele a Hans que te la cambie desde Supabase.";
+      m.textContent = "Si el correo está registrado, te llegará un enlace para elegir una contraseña nueva (revisa spam). Si no llega, pídele al administrador que te la cambie desde Supabase.";
       m.classList.add("bien");
     }) }, "Olvidé mi contraseña");
-    return caja(h("p", { class: "login-sub" }, "Solo para Hans y Fiorella."), form, m, olvide);
+    return caja(h("p", { class: "login-sub" }, "Solo para las personas autorizadas."), form, m, olvide);
   };
 
   V.clave = function () {
@@ -71,7 +71,7 @@
     if (!Nube.configurada()) {
       const url = h("input", { type: "url", placeholder: "https://xxxx.supabase.co" }), key = h("input", { type: "text", placeholder: "sb_publishable_… o eyJ…" });
       return section("Nube (Supabase): no configurada",
-        note("Ahora los datos están <b>solo en este navegador</b>. Para usar la app desde el celular y que Fiorella también registre, sigue <b>GUIA.md</b>: lo normal es poner la URL y la clave en <code>js/config-nube.js</code> (sirve para los dos). Para probar solo aquí, puedes ponerlas abajo:"),
+        note("Ahora los datos están <b>solo en este navegador</b>. Para usar la app desde el celular y que tu pareja también registre, sigue <b>GUIA.md</b>: lo normal es poner la URL y la clave en <code>js/config-nube.js</code> (sirve para los dos). Para probar solo aquí, puedes ponerlas abajo:"),
         h("div", { class: "form-grid" }, h("label", { class: "fld" }, h("span", null, "Project URL"), url), h("label", { class: "fld" }, h("span", null, "Publishable / anon key"), key)),
         h("div", { class: "btns" }, h("button", { class: "btn primary", onclick: () => { if (!url.value || !key.value) return alert("Completa los dos datos."); Nube.setCfg(url.value, key.value); location.reload(); } }, "Conectar")));
     }

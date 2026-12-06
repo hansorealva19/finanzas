@@ -155,7 +155,7 @@
   const traducir = (e) => {
     const m = String((e && e.message) || e);
     if (/Invalid login credentials/i.test(m)) return "Correo o contraseña incorrectos.";
-    if (/Email not confirmed/i.test(m)) return "El correo aún no está confirmado. Pídele a Hans que marque 'Auto Confirm' en Supabase.";
+    if (/Email not confirmed/i.test(m)) return "El correo aún no está confirmado. Pídele al administrador que marque 'Auto Confirm' en Supabase.";
     if (/at least|characters/i.test(m)) return "La contraseña debe tener al menos 8 caracteres (mejor 12 o más).";
     if (/different from the old/i.test(m)) return "La contraseña nueva debe ser distinta a la anterior.";
     if (/rate limit|too many/i.test(m)) return "Demasiados intentos. Espera unos minutos.";
@@ -175,7 +175,7 @@
     if (!yo) {
       await N.client.auth.signOut({ scope: "local" });
       N.user = null; N.persona = null;
-      N.errorLogin = "Este correo no está autorizado para esta app. Hans debe agregarlo en Supabase (tabla finanzas_miembros).";
+      N.errorLogin = "Este correo no está autorizado para esta app. El administrador debe agregarlo en Supabase (tabla finanzas_miembros).";
       return;
     }
     N.persona = yo.persona;

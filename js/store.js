@@ -2,13 +2,14 @@
 (function () {
   const KEY = "finanzas-hf-v2";
   const TABLAS = ["config", "categorias", "tiposCuenta", "usos", "cuentas", "movimientos", "reglasReparto", "gastosFijos", "planes", "planPagos",
-    "metas", "valorizaciones", "tasas", "inversiones", "tarjetas", "prestamos"];
+    "metas", "valorizaciones", "tasas", "inversiones", "tarjetas", "prestamos", "hipotecas"];
   const Store = { S: null, TABLAS, KEY, listeners: [], onChange: [], dirty: false };
 
   const clone = (x) => JSON.parse(JSON.stringify(x));
   Store.clone = clone;
   // Completa lo que falte y migra respaldos de la versión anterior (Hogar → Compartido, mesadas fuera)
   function normalizar(S) {
+    const teniaHipotecas = Array.isArray(S.hipotecas);
     const base = clone(window.DATOS_INICIALES);
     for (const k of Object.keys(base)) if (S[k] === undefined || S[k] === null) S[k] = base[k];
     S.config = Object.assign({}, base.config, S.config);
@@ -27,9 +28,54 @@
     S.gastosFijos.forEach((g) => { if (g.para === "Hogar") g.para = "Compartido"; });
     let maxId = 0; S.movimientos.forEach((m) => { if (m.id > maxId) maxId = m.id; });
     S.movimientos.forEach((m) => { if (!m.id) m.id = ++maxId; });
-    S.config.version = 2;
+    migrarV3(S, teniaHipotecas);
+    S.config.version = 3;
     return S;
   }
+  // v3: cada proyecto, meta, préstamo e hipoteca con su propio id (para separarlos y sincronizarlos bien).
+  // Los ids de la migración son fijos (no aleatorios): si los dos celulares migran a la vez, quedan iguales.
+  const nuevoId = (pre) => pre + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  Store.nuevoId = nuevoId;
+  const conIds = (arr, pre) => { const usados = new Set(arr.map((x) => x && x.id).filter(Boolean)); let k = 1;
+    arr.forEach((x) => { if (x && !x.id) { while (usados.has(pre + k)) k++; x.id = pre + k; usados.add(x.id); } }); };
+  function migrarV3(S, teniaHipotecas) {
+    const acc = {}; S.cuentas.forEach((c) => { if (c.nombre) acc[c.nombre] = c; });
+    // Proyectos (antes "Plan del depa")
+    S.planes = (S.planes || []).filter(Boolean);
+    const planCmp = S.planes.find((p) => p.nombre === S.config.planSaldos) || S.planes[0];
+    S.planes.forEach((p) => {
+      if (p.tipo === undefined) p.tipo = (acc[p.cuentaDestino] || {}).tipo === "Inmueble" ? "Inmueble" : "Otro";
+      if (!Array.isArray(p.cuentasAhorro)) p.cuentasAhorro = p === planCmp ? S.cuentas.filter((c) => c.uso === "Ahorro depa" && c.nombre).map((c) => c.nombre) : [];
+      if (p.notas === undefined) p.notas = "";
+    });
+    conIds(S.planes, "pl");
+    S.metas = (S.metas || []).filter(Boolean); conIds(S.metas, "mt");
+    // Préstamos: de {cuenta, tea, cuota, diaPago} a uno con cronograma propio
+    S.prestamos = (S.prestamos || []).filter(Boolean).map((p) => {
+      if (p.tipoTasa !== undefined) return p;
+      const o = { id: p.id, nombre: p.cuenta || "Préstamo", cuenta: p.cuenta || null, acreedor: (acc[p.cuenta] || {}).entidad || null, deQuien: null,
+        monto: null, tipoTasa: U.blank(p.tea) ? "Sin interés" : "TEA", tasa: U.blank(p.tea) ? null : p.tea, plazo: null, cuota: U.blank(p.cuota) ? null : p.cuota,
+        primeraFecha: null, diaPago: U.blank(p.diaPago) ? null : p.diaPago, notas: "" };
+      if (!o.id) delete o.id;
+      return o;
+    });
+    conIds(S.prestamos, "pr");
+    // Hipotecas: varias simulaciones (antes una sola en config.hipoteca)
+    if (!teniaHipotecas) {
+      const hc = clone(S.config.hipoteca || {});
+      S.hipotecas = hc && (U.n(hc.valor) || U.n(hc.inicial)) ? [Object.assign({ nombre: "Hipoteca", banco: "", plan: (planCmp || {}).nombre || null }, hc)] : [];
+    }
+    S.hipotecas = S.hipotecas.filter(Boolean);
+    S.hipotecas.forEach((hp) => {
+      hp.prepagos = Array.isArray(hp.prepagos) ? hp.prepagos : [];
+      hp.dobles = Object.assign({ activo: false, meses: [7, 12], monto: null }, hp.dobles || {});
+      if (!Array.isArray(hp.dobles.meses)) hp.dobles.meses = [7, 12];
+      if (!hp.modoPrepago) hp.modoPrepago = "plazo";
+      if (hp.extraMensual === undefined) hp.extraMensual = 0;
+    });
+    conIds(S.hipotecas, "hp");
+  }
+
   Store.load = function () {
     let S = null;
     try { const raw = localStorage.getItem(KEY); if (raw) S = JSON.parse(raw); } catch (e) { console.warn("No se pudo leer el dispositivo", e); }

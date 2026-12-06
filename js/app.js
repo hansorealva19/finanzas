@@ -5,8 +5,8 @@
   App.NAV = [
     ["Día a día", [["inicio", "🏠", "Inicio"], ["movimientos", "🧾", "Movimientos"], ["presupuesto", "🎯", "Presupuesto"], ["compartido", "💑", "Compartido"]]],
     ["Dinero", [["saldos", "🏦", "Cuentas y saldos"], ["resumen", "📊", "Resumen de los dos"], ["control", "✅", "Control"]]],
-    ["Planificación", [["fijos", "📌", "Gastos fijos"], ["planes", "🗓️", "Plan del depa"], ["metas", "🏁", "Metas y fondo"]]],
-    ["Patrimonio", [["deudas", "💳", "Tarjetas y deudas"], ["inversiones", "📈", "Inversiones"], ["tasas", "％", "Tasas"], ["hipoteca", "🏡", "Hipoteca"]]],
+    ["Planificación", [["fijos", "📌", "Gastos fijos"], ["planes", "🗓️", "Proyectos"], ["metas", "🏁", "Metas"], ["fondo", "🛟", "Fondo de emergencia"]]],
+    ["Patrimonio", [["deudas", "💳", "Tarjetas"], ["prestamos", "🤝", "Préstamos"], ["inversiones", "📈", "Inversiones"], ["tasas", "％", "Tasas"], ["hipoteca", "🏡", "Hipotecas"]]],
     ["Ajustes", [["guia", "❓", "Cómo registrar"], ["categorias", "🏷️", "Categorías"], ["ajustes", "⚙️", "Ajustes y datos"]]],
   ];
   App.TITULOS = Object.fromEntries(App.NAV.flatMap(([, it]) => it.map(([id, ic, l]) => [id, [ic, l]])));
@@ -43,9 +43,10 @@
     const first = M.movs.reduce((a, x) => (x.mes && x.mes < a ? x.mes : a), S.config.mesSel);
     const meses = []; for (let k = U.mIdx(U.addMonths(U.ym(U.today()), 2) + "-01"); k >= U.mIdx(U.addMonths(first, -2) + "-01"); k--) meses.push(U.ymFromIdx(k));
     return h("select", { class: "mes " + (cls || ""), "aria-label": "Mes", onchange: (e) => Store.change((s) => (s.config.mesSel = e.target.value)) },
-      ...meses.map((m) => h("option", { value: m, selected: m === S.config.mesSel }, fmonth(m))));
+      ...meses.map((m) => h("option", { value: m, selected: m === (S.config.mesSel || U.ym(U.today())) }, fmonth(m))));
   };
   function topbar(M, r) {
+    document.title = "Finanzas · " + M.P1 + " y " + M.P2;
     const [ic, tit] = App.TITULOS[r] || App.TITULOS.inicio;
     const nube = window.Nube && Nube.activa()
       ? h("button", { id: "nube-chip", class: "nube-chip n-" + Nube.estado, title: Nube.detalle || Nube.textoEstado(), onclick: () => Nube.sync() }, ...Nube.chipHijos())

@@ -124,6 +124,13 @@
     const prox = M.fijos.filter((o) => o.estado === "Sí" && o.proximo && (o.g.para === who || o.g.para === "Compartido") && U.diffDays(o.proximo, M.HOY) <= 10).sort((a, b) => (a.proximo < b.proximo ? -1 : 1));
     if (prox.length) out.push(UI.section(`Cobros fijos de los próximos 10 días <a class="lnk" href="#/fijos">Ver todos ›</a>`,
       h("div", { class: "items" }, ...prox.map((o) => h("a", { href: "#/fijos", class: "item", html: `<div class="it-main"><div class="it-t">${esc(o.g.concepto)}</div><div class="it-s">${U.fdia(o.proximo)} · ${esc(o.g.medio || "")}</div></div><div class="it-r"><div class="it-v">${money(o.g.monto, o.g.moneda)}</div>${o.g.para === "Compartido" ? VH.chip("Compartido") : ""}</div>` })))));
+    // cuotas de préstamos y pagos de proyectos que vienen (o vencidos)
+    const lim = U.addDays(M.HOY, 15);
+    const cuotas = M.prestamos.filter((o) => o.proxima && o.proxima.fecha <= lim).map((o) => ({ f: o.proxima.fecha, t: "🤝 Cuota " + o.proxima.k + " · " + o.nombre, v: money(o.proxima.cuota, o.moneda), href: "#/prestamos?id=" + encodeURIComponent(o.p.id) }))
+      .concat(M.planes.filter((o) => o.p.nombre && o.proximo && o.proximo <= lim).map((o) => ({ f: o.proximo, t: "🗓️ " + o.p.nombre, v: money(o.montoProx, o.moneda), href: "#/planes?id=" + encodeURIComponent(o.p.id) })))
+      .sort((a, b) => (a.f < b.f ? -1 : 1));
+    if (cuotas.length) out.push(UI.section("Préstamos y proyectos: próximos 15 días", h("div", { class: "items" }, ...cuotas.map((c) => h("a", { href: c.href, class: "item",
+      html: `<div class="it-main"><div class="it-t">${esc(c.t)}</div><div class="it-s">${c.f < M.HOY ? "<b class='neg'>Vencido</b> · " : ""}${U.fdia(c.f)}</div></div><div class="it-r"><div class="it-v">${c.v}</div></div>` })))));
     // últimos movimientos
     const mios = VH.ordenar(M.movs.filter((x) => x.mes === mes && (x.paraEf === who || x.pagoEf === who || (x.paraEf === "Compartido" && x.m.tipo === "Gasto" && M.parte(x, who))))).slice(0, 8);
     out.push(UI.section(`Últimos movimientos <a class="lnk" href="#/movimientos">Ver todos ›</a>`, VH.movLista(mios, M, { empty: "Nada registrado este mes. Toca + para registrar." })));
@@ -158,7 +165,7 @@
       r.readAsText(f);
     });
     return h("div", { class: "onboard" }, h("h3", null, "👋 Primera vez: carga sus datos"),
-      h("p", { html: "Elige el archivo <b>mis-datos.json</b> (carpeta <i>datos-privados</i> del zip). Trae todo lo del Excel: cuentas, movimientos, presupuestos, gastos fijos y el plan del depa. Se hace <b>una sola vez</b>: después todo vive en la nube y le aparece también a " + esc(App.otro(App.yo())) + "." }),
+      h("p", { html: "Elige el archivo <b>mis-datos.json</b> (carpeta <i>datos-privados</i> del zip). Trae todo lo del Excel: cuentas, movimientos, presupuestos, gastos fijos, proyectos y préstamos. Se hace <b>una sola vez</b>: después todo vive en la nube y le aparece también a " + esc(App.otro(App.yo())) + "." }),
       h("button", { class: "btn primary big", onclick: () => inp.click() }, "📂 Cargar mis-datos.json"), inp);
   };
 
@@ -347,6 +354,8 @@
       ["↔️", "Plata entre tus cuentas o a la alcancía", "Transferencia · Entre cuentas / Aporte a inversión / ahorro.", "No es gasto ni ingreso."],
       ["📈", "El banco te pagó intereses", "Ingreso · Intereses y dividendos · la cuenta de ahorros.", "El dato exacto del estado de cuenta."],
       ["🌱", "Aporte a Tyba", "Transferencia · Aporte a inversión / ahorro · al Tyba.", "A fin de mes anota su valor en Inversiones."],
+      ["🤝", "Pagaste la cuota de un préstamo", "Préstamos → el préstamo → 'Registrar pago de la cuota'.", "La app separa el interés (Gasto) y el capital (Transferencia a la cuenta del préstamo) según el cronograma."],
+      ["🗓️", "Pagaste algo de un proyecto (ej. la inicial del depa)", "Transferencia · Aporte al departamento · de tu banco → a la cuenta del proyecto.", "En Proyectos se marca ✓ el pago del cronograma."],
       ["❔", "No sabes qué fue", "Gasto u Ingreso · Otros gastos / Otros ingresos.", "Escribe en Notas qué averiguar."],
       ["⚖️", "El saldo no cuadra con el banco", "Gasto u Ingreso · Ajuste de saldo (−)/(+) · la diferencia.", "Solo después de buscar el movimiento que falta."],
     ];

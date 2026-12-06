@@ -20,6 +20,7 @@
     if (bloque === "__todo") return VH.page(`Presupuesto de <b>${fmonth(mes)}</b>: los tres bloques juntos.`, tabs, alc, presTodo(M, mes), ingresosEsperados(M, mes));
     const rows = M.presupuesto(mes, bloque), T = M.presTot(rows);
     const k = M.keyB(bloque);
+    const catCr = VH.catGastoCrud(M);
     const soloUsadas = App.ui.presSolo !== false;
     const grupos = S().categorias.grupos.map((g) => ({ g, rs: rows.filter((r) => r.c.grupo === g && !r.noap && (!soloUsadas || r.pres || r.gas || r.fijos)) })).filter((x) => x.rs.length);
     const fila = (r) => {
@@ -28,7 +29,7 @@
       const bajo = r.pres < r.fijos - 0.005;
       const p = r.pres ? r.gas / r.pres : r.gas > 0 ? 2 : 0;
       return h("div", { class: "prow edit" + (bajo ? " bajo" : "") },
-        h("div", { class: "prow-t" }, h("span", null, r.c.nombre, r.c.esencial ? h("small", { class: "ess" }, " esencial") : null), h("label", { class: "pin-w" }, "S/ ", inp)),
+        h("div", { class: "prow-t" }, h("span", null, h("button", { type: "button", class: "icon edit", title: "Editar o borrar la categoría", onclick: () => catCr.editar(r.c, false) }, "✎"), " ", r.c.nombre, r.c.esencial ? h("small", { class: "ess" }, " esencial") : null), h("label", { class: "pin-w" }, "S/ ", inp)),
         h("div", { html: UI.bar(p, money(r.gas, "PEN", { dash: false, dec: 0 }) + " gastado" + (r.pres ? " · " + (r.disp >= 0 ? "quedan " + money(r.disp, "PEN", { dec: 0 }) : "pasado " + money(-r.disp, "PEN", { dec: 0 })) : "")) }),
         r.fijos ? h("small", { class: bajo ? "warn-t" : "mute" }, (bajo ? "⚠ Menor que sus gastos fijos: " : "Incluye fijos: ") + money(r.fijos, "PEN")) : null);
     };
@@ -41,6 +42,9 @@
       alc,
       h("label", { class: "chk-line" }, h("input", { type: "checkbox", checked: soloUsadas, onchange: (e) => { App.ui.presSolo = e.target.checked; App.render(); } }), " Mostrar solo categorías con presupuesto o gasto"),
       ...grupos.map(({ g, rs }) => UI.section(esc(g) + `<span class="h-r">${money(sum(rs, (r) => r.gas), "PEN", { dec: 0 })} / ${money(sum(rs, (r) => r.pres), "PEN", { dec: 0 })}</span>`, h("div", { class: "plist" }, ...rs.map(fila)))),
+      h("div", { class: "btns" }, h("button", { type: "button", class: "btn add", onclick: () => catCr.editar(catCr.newRowFn(), true) }, "+ Nueva categoría"),
+        h("a", { href: "#/categorias", class: "btn ghost" }, "🏷️ Todas las categorías")),
+      UI.note("Toca ✎ para cambiar el nombre, el grupo, si es esencial, sus tres presupuestos (compartido y de cada uno) o borrarla. Si una categoría no aparece, desmarca 'Mostrar solo…'."),
       UI.note("Gastado = gastos en soles de este mes con '¿De quién es?' = " + (bloque === "Compartido" ? "Compartido (el total, antes de repartir)" : esc(bloque)) + ". Las compras en cuotas cuentan completas en el mes de compra. 'Pareja (sin detalle)' y 'Ajuste de saldo' no se presupuestan."),
       bloque === App.yo() || bloque === "Compartido" ? ingresosEsperados(M, mes) : null);
   };
@@ -58,12 +62,14 @@
   function ingresosEsperados(M, mes) {
     const rec = (c, cur) => M.sumMov((x) => x.m.tipo === "Ingreso" && x.m.categoria === c.nombre && x.mes === mes && x.moneda === cur);
     const ing = S().categorias.ingreso;
+    const ingCr = VH.catIngresoCrud(M);
     return UI.section("Ingresos esperados al mes (de los dos)", h("div", { class: "plist" }, ...ing.filter((c) => n(c.esperadoPEN) || n(c.esperadoUSD) || rec(c, "PEN") || rec(c, "USD") || App.ui.ingTodos).map((c) => {
       const iP = UI.input({ type: "money", placeholder: "0" }, c.esperadoPEN || null, (v) => Store.change(() => (c.esperadoPEN = v || 0))); iP.classList.add("pin");
       const iU = UI.input({ type: "money", placeholder: "0" }, c.esperadoUSD || null, (v) => Store.change(() => (c.esperadoUSD = v || 0))); iU.classList.add("pin");
-      return h("div", { class: "prow edit" }, h("div", { class: "prow-t" }, h("span", null, c.nombre), h("span", { class: "pin-2" }, h("label", { class: "pin-w" }, "S/ ", iP), h("label", { class: "pin-w" }, "US$ ", iU))),
+      return h("div", { class: "prow edit" }, h("div", { class: "prow-t" }, h("span", null, h("button", { type: "button", class: "icon edit", title: "Editar o borrar", onclick: () => ingCr.editar(c, false) }, "✎"), " ", c.nombre), h("span", { class: "pin-2" }, h("label", { class: "pin-w" }, "S/ ", iP), h("label", { class: "pin-w" }, "US$ ", iU))),
         h("small", { class: "mute" }, "Recibido en " + fmonth(mes) + ": " + money(rec(c, "PEN"), "PEN", { dash: false }) + (rec(c, "USD") ? " + " + money(rec(c, "USD"), "USD") : "")));
     })), h("button", { class: "linkbtn", onclick: () => { App.ui.ingTodos = !App.ui.ingTodos; App.render(); } }, App.ui.ingTodos ? "Mostrar solo las usadas" : "Mostrar todas las categorías de ingreso"),
+    h("button", { type: "button", class: "btn add", onclick: () => ingCr.editar(ingCr.newRowFn(), true) }, "+ Nueva categoría de ingreso"),
     UI.note("Cambiar dólares a soles no es ingreso: es una transferencia (Cambio de moneda)."));
   }
 
@@ -157,7 +163,7 @@
     { key: "nombre", type: "text", label: "Nombre (único)" }, { key: "entidad", type: "text", label: "Entidad (banco, app…)" },
     { key: "tipo", type: "select", noBlank: true, label: "Tipo", options: () => S().tiposCuenta }, { key: "moneda", type: "seg", label: "Moneda", options: [["PEN", "Soles"], ["USD", "Dólares"]] },
     { key: "titular", type: "seg", label: "Titular", options: () => [[M.P1, M.P1], [M.P2, M.P2], ["Ambos", "Los dos"]] },
-    { key: "uso", type: "select", label: "Uso", options: () => S().usos, help: "Ej.: 'Ahorro depa' hace que cuente como guardado para el depa." },
+    { key: "uso", type: "select", label: "Uso", options: () => S().usos, help: "Solo informativo. Para que una cuenta cuente como ahorro de un proyecto, márcala en Proyectos → Editar proyecto." },
     { key: "saldoInicial", type: "money", label: "Saldo inicial", help: "Tarjetas y préstamos en negativo." }, { key: "fechaSaldoInicial", type: "date", label: "Saldo inicial al", help: "Registra solo los movimientos DESPUÉS de esta fecha." },
     { key: "fondoEmergencia", type: "checkbox", label: "Es parte del fondo de emergencia" }, { key: "notas", type: "textarea", label: "Notas" }];
   const renombrarCuenta = (oldN, newN) => {
@@ -166,7 +172,7 @@
     s.movimientos.forEach((m) => { if (m.cuenta === oldN) m.cuenta = newN; if (m.destino === oldN) m.destino = newN; });
     [s.valorizaciones, s.tasas, s.tarjetas, s.prestamos].forEach((arr) => arr.forEach((x) => { if (x.cuenta === oldN) x.cuenta = newN; }));
     s.gastosFijos.forEach((g) => { if (g.medio === oldN) g.medio = newN; });
-    s.planes.forEach((p) => { if (p.cuentaDestino === oldN) p.cuentaDestino = newN; });
+    s.planes.forEach((p) => { if (p.cuentaDestino === oldN) p.cuentaDestino = newN; if (Array.isArray(p.cuentasAhorro)) p.cuentasAhorro = p.cuentasAhorro.map((k) => (k === oldN ? newN : k)); });
     s.planPagos.forEach((p) => { if (p.fuente === oldN) p.fuente = newN; });
     s.metas.forEach((m) => { if (m.cuenta === oldN) m.cuenta = newN; });
     s.inversiones = s.inversiones.map((x) => (x === oldN ? newN : x));
@@ -217,7 +223,7 @@
         return ap.length ? UI.note("Aparte (no es dinero disponible): " + ap.join(" · ") + ".") : null; })(),
       ...quienes.map((w) => UI.section(w === "Ambos" ? "Cuentas de los dos" : "Cuentas de " + esc(w), cuentasDe(M, w))),
       h("button", { class: "btn add", onclick: nueva }, "+ Nueva cuenta"),
-      UI.section("🏡 Ahorro para el depa", UI.cards(UI.card("Guardado (Uso = Ahorro depa)", UI.mcell(M.depa.guardado, "PEN", { dec: 0 })) + UI.card("Falta pagar del plan", UI.mcell(M.depa.plan.falta, "PEN", { dec: 0 })) +
+      UI.section("🏡 Ahorro para el depa", UI.cards(UI.card("Guardado en sus cuentas de ahorro", UI.mcell(M.depa.guardado, "PEN", { dec: 0 })) + UI.card("Falta pagar del plan", UI.mcell(M.depa.plan.falta, "PEN", { dec: 0 })) +
         UI.card("Diferencia", UI.mcell(M.depa.dif, "PEN", { dec: 0, dash: false }), M.depa.dif >= 0 ? "✓ Ya tienen lo que falta" : "Les falta juntar " + money(-M.depa.dif, "PEN", { dec: 0 })), "c3"),
         UI.note(`Pagado a la inmobiliaria: ${money(M.depa.inmueble, "PEN")} (no es dinero disponible). Plan: ${esc(M.depa.plan.p.nombre || "—")}.`)));
   };
@@ -252,7 +258,7 @@
       calendar: { range: mes, cellSize: ["auto", 26], top: 24, bottom: 50, left: 34, right: 16, dayLabel: { firstDay: 1, nameMap: ["D", "L", "M", "M", "J", "V", "S"] }, monthLabel: { show: false }, yearLabel: { show: false } },
       series: [{ type: "heatmap", coordinateSystem: "calendar", data: Object.entries(diario).map(([d, v]) => [d, U.r2(v)]) }] }, 260);
     const pm = M.PM[mes] || {};
-    return VH.page(`Hans y Fiorella juntos en <b>${fmonth(mes)}</b>. Soles y dólares por separado. Lo que se pasan entre ustedes (Pareja sin detalle) no cuenta: entre los dos se anula.`,
+    return VH.page(`${esc(M.P1)} y ${esc(M.P2)} juntos en <b>${fmonth(mes)}</b>. Soles y dólares por separado. Lo que se pasan entre ustedes (Pareja sin detalle) no cuenta: entre los dos se anula.`,
       UI.cards(fila("PEN", ""), "c4"), UI.cards(fila("USD", "usd"), "c4"),
       UI.cards(UI.card("Presupuesto disponible", UI.mcell(presDisp, "PEN", { dec: 0, dash: false })) + UI.card("Fondo de emergencia", M.fondo.mesesCubiertos.toFixed(1) + " meses") +
         UI.card("Deuda S/", UI.mcell(M.deudaTotal("PEN"), "PEN", { dec: 0 })) + UI.card("Deuda US$", UI.mcell(M.deudaTotal("USD"), "USD", { dec: 0 }), "", "usd"), "c4"),

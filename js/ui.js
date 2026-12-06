@@ -159,6 +159,7 @@
     if (newRow) box.append(h("button", { type: "button", class: "btn add", onclick: () => editar(newRow(), true) }, "+ " + addLabel));
     if (help) box.append(UI.note(help));
     box.editar = editar;
+    box.newRowFn = newRow;
     return box;
   };
 

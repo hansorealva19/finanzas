@@ -44,7 +44,7 @@
       ["Es una foto: los cambios se hacen en la app. Soles y dólares nunca se suman entre sí."], ["Estado del control: " + M.estado], [],
       ["Hoja", "Qué tiene"], ["Resumen", "Números del mes para cada uno, lo compartido y los dos juntos"], ["Movimientos", "Todo lo registrado, con lo que calcula la app (de quién es, partes, efecto en la deuda, revisar)"],
       ["Cuentas", "Saldos actuales y cuadre con el banco"], ["Presupuesto", "Los tres bloques del mes: presupuesto, fijos, gastado y disponible"], ["Ingresos esperados", "Plan de ingresos"],
-      ["Gastos fijos", "Con historial y estado"], ["Compartido", "Quién le debe a quién y la libreta"], ["Planes / Pagos de planes", "Plan del depa"],
+      ["Gastos fijos", "Con historial y estado"], ["Compartido", "Quién le debe a quién y la libreta"], ["Planes / Pagos de planes", "Proyectos y sus pagos"], ["Préstamos / Cron.", "Cada préstamo y su cronograma"],
       ["Tarjetas, Préstamos, Inversiones, Valores, Tasas, Metas, Reglas, Control", "El resto de la app"]];
     const wl = XLSX.utils.aoa_to_sheet(leeme); wl["!cols"] = [{ wch: 30 }, { wch: 90 }]; XLSX.utils.book_append_sheet(wb, wl, "Léeme");
     // Resumen
@@ -99,7 +99,11 @@
       ["Acumulado", (o) => o.acum, "m", 12], ["Estado", (o) => o.estado, "t", 11], ["Notas", (o) => o.x.notas, "t", 50]], M.planPagos);
     hoja(wb, "Tarjetas", [["Tarjeta", (o) => o.t.cuenta, "t", 24], ["Moneda", (o) => o.moneda, "t", 8], ["Día cierre", (o) => o.t.diaCierre, "n", 8], ["Día pago", (o) => o.t.diaPago, "n", 8], ["Línea", (o) => o.t.linea, "m", 12],
       ["Deuda", (o) => o.deuda, "m", 12], ["Cuotas que vienen", (o) => o.cuotas, "m", 12], ["Por pagar este mes", (o) => o.porPagar, "m", 13], ["Disponible", (o) => o.disponible, "m", 12], ["Próximo pago", (o) => o.proximo, "d", 11], ["Revisar", (o) => o.revisar, "t", 30]], M.tarjetas.filter((o) => o.t.cuenta));
-    hoja(wb, "Préstamos", [["Préstamo", (o) => o.p.cuenta, "t", 26], ["TEA", (o) => o.p.tea, "p", 8], ["Cuota", (o) => o.p.cuota, "m", 11], ["Saldo", (o) => o.saldo, "m", 13], ["Interés aprox. del mes", (o) => o.interesMes, "m", 13], ["Meses para terminar", (o) => o.meses, "t", 10]], M.prestamos.filter((o) => o.p.cuenta));
+    hoja(wb, "Préstamos", [["Préstamo", (o) => o.nombre, "t", 26], ["Cuenta", (o) => o.p.cuenta, "t", 24], ["Acreedor", (o) => o.p.acreedor, "t", 24], ["Tasa", (o) => o.p.tipoTasa === "Sin interés" ? "Sin interés" : o.p.tipoTasa + " " + U.num(n(o.p.tasa) * 100, 2) + "%", "t", 14],
+      ["Cuota", (o) => o.cuotaFija, "m", 11], ["Cuotas pagadas", (o) => (o.rows.length ? o.pagadas + "/" + o.rows.length : ""), "t", 10], ["Próxima cuota", (o) => (o.proxima ? o.proxima.fecha : ""), "d", 11], ["Debe hoy", (o) => o.deuda, "m", 13],
+      ["Capital pagado", (o) => o.capitalPagado, "m", 13], ["Intereses pagados", (o) => o.interesesPagados, "m", 13], ["Revisar", (o) => o.revisar, "t", 30]], M.prestamos);
+    M.prestamos.filter((o) => o.rows.length).forEach((o) => hoja(wb, ("Cron. " + o.nombre).slice(0, 31).replace(/[\\/?*\[\]:]/g, " "), [["N°", (r) => r.k, "n", 5], ["Fecha", (r) => r.fecha, "d", 11], ["Saldo", (r) => r.saldo, "m", 13], ["Interés", (r) => r.int, "m", 11],
+      ["Capital", (r) => r.cap, "m", 11], ["Cuota", (r) => r.cuota, "m", 11], ["Estado", (r) => r.estado, "t", 11]], o.rows));
     hoja(wb, "Inversiones", [["Cuenta", (o) => o.name, "t", 24], ["Moneda", (o) => o.moneda, "t", 8], ["Cómo se mide", (o) => o.metodo, "t", 18], ["Aportes netos", (o) => o.aportes, "m", 13], ["Valor actual", (o) => o.valor, "m", 13],
       ["Ganancia", (o) => o.ganancia, "m", 12], ["Rentabilidad", (o) => o.rent, "p", 10], ["Ganado en el mes", (o) => o.mes, "m", 14], ["Tasa (ref.)", (o) => o.tasa, "p", 9]], M.inversiones);
     hoja(wb, "Valores", [["Fecha", (v) => v.fecha, "d", 11], ["Cuenta", (v) => v.cuenta, "t", 24], ["Valor", (v) => v.valor, "m", 13], ["Nota", (v) => v.nota, "t", 40]], S.valorizaciones);

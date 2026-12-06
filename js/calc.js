@@ -1,4 +1,4 @@
-/* Motor de cálculo: replica las fórmulas del Excel "Finanzas de Hans y Fiorella".
+/* Motor de cálculo: replica las fórmulas del Excel de finanzas en pareja.
    compute(S) devuelve un modelo M con todo lo derivado. Nada aquí toca la pantalla. */
 (function () {
   const { n, r2, sum, blank, ym, mIdx, eom, today, addMonths } = U;
@@ -130,7 +130,7 @@
       ["Error: cambio de moneda sin monto recibido", "Escribe cuánto llegó en la otra moneda."],
       ["Error: cuotas solo en gastos", "Borra el número de cuotas."],
       ["Error: cuotas solo con tarjeta de crédito", "Cambia la cuenta a la tarjeta o borra las cuotas."],
-      ["Error: 'De quién es' no válido", "Elige Hans, Fiorella o Compartido."],
+      ["Error: 'De quién es' no válido", "Elige " + P1 + ", " + P2 + " o Compartido."],
       ["Error: 'Pagó' no válido", "Elige de la lista (¿cambiaste un nombre?)."],
       ["Error: en la liquidación indica quién pagó", "Completa 'Pagó' con quien entregó el dinero."],
       ["Aviso: misma moneda pero monto recibido distinto", "Normal si hubo comisión; si no, revisa."],
@@ -311,7 +311,8 @@
       o.falta = Math.max(n(p.objetivo) - o.pagado, 0);
       o.avance = n(p.objetivo) ? Math.min(o.pagado / n(p.objetivo), 1) : "";
       o.suma = sum(S.planPagos.filter((x) => x.plan === p.nombre), (x) => x.monto);
-      o.revisar = !a ? "Error: la cuenta destino no existe en Cuentas" : Math.abs(o.suma - n(p.objetivo)) > TOL ? "Aviso: los pagos suman distinto al objetivo" : "";
+      o.revisar = !p.cuentaDestino ? "Aviso: elige la cuenta donde se acumula lo pagado" : !a ? "Error: la cuenta destino no existe en Cuentas"
+        : o.suma > 0 && Math.abs(o.suma - n(p.objetivo)) > TOL ? "Aviso: los pagos suman distinto al objetivo" : "";
       return o;
     });
     M.planDe = (p) => M.planes[S.planes.indexOf(p)] || {};
@@ -333,8 +334,16 @@
       o.proximo = pend.length ? pend.reduce((a, y) => (y.x.fecha < a ? y.x.fecha : a), "9999") : "";
       o.montoProx = o.proximo ? sum(pend.filter((y) => y.x.fecha === o.proximo), (y) => y.x.monto) : "";
     });
-    const planSel = M.planes.find((o) => o.p.nombre === S.config.planSaldos) || M.planes.find((o) => o.p.nombre) || { pagado: 0, falta: 0, p: {} };
-    M.depa = { plan: planSel, guardado: M.saldoWhere((c) => c.uso === "Ahorro depa" && c.moneda === "PEN"),
+    M.planes.forEach((o) => {
+      if (!o.p.nombre) return;
+      const ca = (o.p.cuentasAhorro || []).filter((k) => acc[k] && acc[k].moneda === o.moneda);
+      o.guardado = sum(ca, (k) => M.saldo(k));
+      o.difGuardado = o.guardado - n(o.falta);
+      o.pagosOrden = M.planPagos.filter((y) => y.x.plan === o.p.nombre).sort((a, b) => (a.x.fecha < b.x.fecha ? -1 : 1));
+    });
+    M.planPorId = (id) => M.planes.find((o) => o.p.id === id);
+    const planSel = M.planes.find((o) => o.p.nombre === S.config.planSaldos) || M.planes.find((o) => o.p.nombre && o.p.tipo === "Inmueble") || M.planes.find((o) => o.p.nombre) || { pagado: 0, falta: 0, guardado: 0, p: {} };
+    M.depa = { plan: planSel, guardado: n(planSel.guardado),
       inmueble: M.saldoWhere((c) => c.tipo === "Inmueble" && c.moneda === "PEN") };
     M.depa.dif = M.depa.guardado - n(planSel.falta);
 
@@ -399,24 +408,60 @@
       const mi = HOYN + k, sel = movs.filter((x) => x.cuota > 0 && mi - x.mesN >= 1 && mi - x.mesN <= n(x.m.cuotas));
       return { mes: U.ymFromIdx(mi), n: sel.length, pen: sum(sel.filter((x) => x.moneda === "PEN"), (x) => x.cuota), usd: sum(sel.filter((x) => x.moneda === "USD"), (x) => x.cuota) };
     });
+    // Préstamos: cada uno con su cronograma (método francés). Lo pagado sale de los movimientos:
+    //  capital = lo que se desembolsó − lo que se debe hoy (la cuenta del préstamo);  intereses = gastos marcados con ese préstamo.
+    M.tasaMesPrestamo = (p) => (p.tipoTasa === "Sin interés" || blank(p.tasa) ? 0 : p.tipoTasa === "TNA" ? n(p.tasa) / 12 : Math.pow(1 + n(p.tasa), 1 / 12) - 1);
+    M.cronogramaPrestamo = (p) => {
+      const i = M.tasaMesPrestamo(p), N = Math.round(n(p.plazo)), P = n(p.monto);
+      if (!(P > 0) || !(N > 0) || !p.primeraFecha) return [];
+      const cuota = !blank(p.cuota) && n(p.cuota) > 0 ? n(p.cuota) : r2(i === 0 ? P / N : (P * i) / (1 - Math.pow(1 + i, -N)));
+      const [y, mo, d0] = p.primeraFecha.split("-").map(Number), dia = n(p.diaPago) || d0;
+      const rows = []; let saldo = P, acum = 0;
+      for (let k = 1; k <= N && saldo > TOL; k++) {
+        const int = r2(saldo * i), cap = k === N ? saldo : Math.min(r2(cuota - int), saldo);
+        acum = r2(acum + cap);
+        rows.push({ k, fecha: U.dateYMD(y, mo + k - 1, dia), saldo, int, cap, cuota: r2(int + cap), fin: r2(saldo - cap), capAcum: acum });
+        saldo = r2(saldo - cap);
+      }
+      return rows;
+    };
     M.prestamos = S.prestamos.map((p) => {
       const o = { p }, c = acc[p.cuenta];
-      if (!p.cuenta) return o;
-      o.entidad = c ? c.entidad : "?"; o.moneda = c ? c.moneda : "?";
-      o.saldo = Math.max(-M.saldo(p.cuenta), 0);
-      const r = blank(p.tea) ? "" : Math.pow(1 + n(p.tea), 1 / 12) - 1;
-      o.interesMes = r === "" ? "" : o.saldo * r;
+      o.nombre = p.nombre || p.cuenta || "Préstamo";
+      o.entidad = c ? c.entidad : ""; o.moneda = c ? c.moneda : "PEN";
+      o.deuda = c ? Math.max(-M.saldo(p.cuenta), 0) : 0;
+      o.saldo = o.deuda;
+      o.desembolsado = c ? Math.max(-n(c.saldoInicial), 0) + M.sumMov((x) => x.m.tipo === "Transferencia" && x.m.cuenta === p.cuenta) : 0;
+      o.capitalPagado = Math.max(o.desembolsado - o.deuda, 0);
+      o.interesesPagados = M.sumMov((x) => x.m.tipo === "Gasto" && ((p.id && x.m.prestamo === p.id) || x.m.cuenta === p.cuenta));
+      o.pagosPor = {}; movs.filter((x) => x.m.tipo === "Transferencia" && x.m.destino === p.cuenta).forEach((x) => (o.pagosPor[x.pagoEf] = (o.pagosPor[x.pagoEf] || 0) + x.recibidoEf));
+      const i = M.tasaMesPrestamo(p);
+      o.tasaMes = i;
+      o.rows = M.cronogramaPrestamo(p);
+      o.cuotaFija = o.rows.length ? o.rows[0].cuota : n(p.cuota);
+      o.totalInteres = sum(o.rows, (r) => r.int);
+      o.rows.forEach((r) => { r.pagada = o.capitalPagado >= r.capAcum - TOL; r.estado = r.pagada ? "✓ Pagada" : r.fecha < HOY ? "Vencida" : "Pendiente"; });
+      o.pagadas = o.rows.filter((r) => r.pagada).length;
+      o.vencidas = o.rows.filter((r) => r.estado === "Vencida").length;
+      o.proxima = o.rows.find((r) => !r.pagada) || null;
+      o.proximo = o.proxima ? o.proxima.fecha : proxPago(p.diaPago);
+      o.interesMes = o.deuda * i;
       o.meses = "";
-      if (r !== "" && n(p.cuota) > 0) {
-        if (o.saldo === 0) o.meses = 0;
-        else if (r === 0) o.meses = Math.ceil(o.saldo / n(p.cuota));
-        else if (r * o.saldo >= n(p.cuota)) o.meses = "No alcanza";
-        else o.meses = Math.ceil(-Math.log(1 - (r * o.saldo) / n(p.cuota)) / Math.log(1 + r));
+      const cu = o.cuotaFija;
+      if (o.rows.length) o.meses = o.rows.length - o.pagadas;
+      else if (cu > 0) {
+        if (o.deuda < TOL) o.meses = 0;
+        else if (i === 0) o.meses = Math.ceil(o.deuda / cu);
+        else if (i * o.deuda >= cu) o.meses = "No alcanza";
+        else o.meses = Math.ceil(-Math.log(1 - (i * o.deuda) / cu) / Math.log(1 + i));
       }
-      o.proximo = proxPago(p.diaPago);
+      o.avance = o.desembolsado > 0 ? Math.min(o.capitalPagado / o.desembolsado, 1) : "";
+      o.revisar = !p.cuenta ? "Error: elige la cuenta del préstamo" : !c ? "Error: la cuenta no existe en Cuentas" : c.tipo !== "Préstamo" ? "Aviso: la cuenta no es de tipo Préstamo"
+        : o.vencidas ? "Aviso: " + o.vencidas + " cuota(s) vencida(s) sin registrar" : "";
       return o;
     });
     M.prestamoDe = (p) => M.prestamos[S.prestamos.indexOf(p)] || {};
+    M.prestamoPorId = (id) => M.prestamos.find((o) => o.p.id === id);
     M.deudaTotal = (cur) => -M.saldoWhere((c) => c.moneda === cur && A[c.nombre].saldo < 0);
 
     // ---------- 14. Pareja y lo compartido
@@ -477,27 +522,46 @@
       .map((c) => ({ c: c.nombre, v: M.sumMov((x) => x.m.tipo === "Gasto" && x.m.categoria === c.nombre && x.moneda === "PEN" && x.mes === mes) }))
       .filter((r) => r.v > 0).sort((a, b) => b.v - a.v).slice(0, k);
 
-    // ---------- 17. Hipoteca (simulador, método francés)
-    M.hipoteca = () => {
-      const h = S.config.hipoteca;
+    // ---------- 17. Hipoteca (simulador, método francés): varias simulaciones, cuotas dobles y pagos a capital
+    const pmt = (P, i, N) => (N <= 0 ? P : i === 0 ? P / N : (P * i) / (1 - Math.pow(1 + i, -N)));
+    M.simHipoteca = (h, sinExtras) => {
+      h = h || {};
       const monto = Math.max(n(h.valor) - n(h.inicial), 0);
-      const tem = Math.pow(1 + n(h.tea), 1 / 12) - 1, N = n(h.plazoAnios) * 12;
-      const cuota = N > 0 ? r2(tem === 0 ? monto / N : (monto * tem) / (1 - Math.pow(1 + tem, -N))) : 0;
-      const rows = []; let saldo = monto, k = 1;
-      const pre = {}; (h.prepagos || []).forEach((p) => { if (n(p.n)) pre[n(p.n)] = (pre[n(p.n)] || 0) + n(p.monto); });
-      while (saldo > TOL && k <= 360 && monto > 0) {
+      const tem = Math.pow(1 + n(h.tea), 1 / 12) - 1, N = Math.round(n(h.plazoAnios) * 12);
+      const cuota0 = N > 0 ? r2(pmt(monto, tem, N)) : 0;
+      const pre = {}; if (!sinExtras) (h.prepagos || []).forEach((p) => { if (n(p.n)) pre[n(p.n)] = (pre[n(p.n)] || 0) + n(p.monto); });
+      const dob = h.dobles || {}, dMeses = (dob.meses || []).map(Number);
+      const reducirCuota = h.modoPrepago === "cuota";
+      const fechaK = (k) => { if (!h.primeraCuota) return ""; const [y, m, d] = h.primeraCuota.split("-").map(Number); return U.dateYMD(y, m + k - 1, d); };
+      const rows = []; let saldo = monto, k = 1, cuota = cuota0;
+      while (saldo > TOL && k <= 600 && monto > 0 && N > 0) {
+        const fecha = fechaK(k), mesNum = fecha ? +fecha.slice(5, 7) : ((k - 1) % 12) + 1;
         const int = r2(saldo * tem);
         const amort = k >= N ? saldo : Math.min(r2(cuota - int), saldo);
-        const prep = Math.min(n(h.extraMensual) + (pre[k] || 0), saldo - amort);
+        let doble = 0;
+        if (!sinExtras && dob.activo && dMeses.includes(mesNum)) doble = !blank(dob.monto) && n(dob.monto) > 0 ? n(dob.monto) : cuota;
+        const extra = sinExtras ? 0 : n(h.extraMensual) + (pre[k] || 0);
+        const rest = r2(saldo - amort);
+        const dobleR = Math.min(doble, rest), extraR = Math.min(extra, r2(rest - dobleR));
         const des = r2(saldo * n(h.desgravamenMensual)), seg = r2((n(h.valor) * n(h.seguroInmuebleAnual)) / 12);
-        const fecha = h.primeraCuota ? (() => { const [y, m, d] = h.primeraCuota.split("-").map(Number); return U.dateYMD(y, m + k - 1, d); })() : "";
-        const fin = r2(saldo - amort - prep);
-        rows.push({ k, fecha, saldo, int, amort, des, seg, cuotaMes: r2(int + amort + des + seg), prep, fin });
+        const fin = r2(rest - dobleR - extraR);
+        rows.push({ k, fecha, saldo, int, amort, des, seg, cuota, cuotaMes: r2(int + amort + des + seg), doble: dobleR, prep: extraR, pagoTotal: r2(int + amort + des + seg + dobleR + extraR), fin });
+        if (reducirCuota && dobleR + extraR > 0 && k < N && fin > TOL) cuota = r2(pmt(fin, tem, N - k));
         saldo = fin; k++;
       }
       const totInt = sum(rows, (r) => r.int), totSeg = sum(rows, (r) => r.des + r.seg);
-      return { monto, tem, N, cuota, rows, totInt, totSeg, totPagado: sum(rows, (r) => r.cuotaMes + r.prep), meses: rows.length,
-        ahorroMeses: N - rows.length, ahorroInt: Math.max(r2(cuota * N - monto) - totInt, 0), primera: rows[0] ? rows[0].cuotaMes : 0 };
+      return { h, monto, tem, N, cuota: cuota0, rows, totInt, totSeg, totPagado: sum(rows, (r) => r.pagoTotal), meses: rows.length,
+        primera: rows[0] ? rows[0].cuotaMes : 0, ultimaCuota: rows.length ? rows[rows.length - 1].cuota : 0,
+        totDobles: sum(rows, (r) => r.doble), totExtra: sum(rows, (r) => r.prep), fin: rows.length ? rows[rows.length - 1].fecha : "" };
+    };
+    M.hipoteca = (h) => {
+      h = h || S.hipotecas[0] || S.config.hipoteca;
+      const R = M.simHipoteca(h), B = M.simHipoteca(h, true);
+      R.base = B;
+      R.ahorroMeses = Math.max(B.meses - R.meses, 0);
+      R.ahorroInt = Math.max(B.totInt - R.totInt, 0);
+      R.ahorroSeg = Math.max(B.totSeg - R.totSeg, 0);
+      return R;
     };
 
     // ---------- 18. Control (mismos 17 controles del Excel)
@@ -519,12 +583,14 @@
       { k: "A", t: "Avisos en movimientos (pueden estar bien)", v: cnt(movs, (x) => x.revisar.startsWith("Aviso")), tip: "Posibles duplicados (escribe OK al inicio de Notas), fechas futuras, comisiones.", go: "movimientos?f=problemas" },
       { k: "A", t: "Avisos en cuentas", v: cnt(cuentasOk, (c) => M.cuentaRevisar(c).startsWith("Aviso")), tip: "Ej.: movimientos anteriores al saldo inicial.", go: "cuentas" },
       { k: "A", t: "Meses con ingresos en US$ sin ningún cambio registrado", v: cnt(pmVals, (r) => r.base.startsWith("Sin cambios")), tip: "Registra sus cambios de moneda para que el % proporcional sea exacto.", go: "compartido" },
-      { k: "E", t: "Errores en planes de pago", v: cnt(M.planes, (o) => (o.revisar || "").startsWith("Error")), tip: "Planes → marcados en rojo.", go: "planes" },
-      { k: "A", t: "Pagos de planes vencidos y no cubiertos", v: cnt(M.planPagos, (o) => o.estado === "Vencido"), tip: "Planes → ¿ya pagaste? registra la transferencia, o corrige la fecha.", go: "planes" },
-      { k: "A", t: "Avisos en planes (los pagos no suman el objetivo)", v: cnt(M.planes, (o) => (o.revisar || "").startsWith("Aviso")), tip: "Planes → ajusta montos u objetivo.", go: "planes" },
+      { k: "E", t: "Errores en proyectos", v: cnt(M.planes, (o) => (o.revisar || "").startsWith("Error")), tip: "Proyectos → marcados en rojo.", go: "planes" },
+      { k: "A", t: "Pagos de proyectos vencidos y no cubiertos", v: cnt(M.planPagos, (o) => o.estado === "Vencido"), tip: "Proyectos → ¿ya pagaste? registra la transferencia, o corrige la fecha.", go: "planes" },
+      { k: "A", t: "Avisos en proyectos (falta la cuenta o los pagos no suman el objetivo)", v: cnt(M.planes, (o) => (o.revisar || "").startsWith("Aviso")), tip: "Proyectos → completa la cuenta o ajusta montos y objetivo.", go: "planes" },
       { k: "A", t: "Inversiones sin valor actualizado en más de 35 días", v: cnt(cuentasOk, (c) => c.tipo === "Inversión" && (!A[c.nombre].ultVal || A[c.nombre].ultVal < c35)), tip: "Inversiones → anota el valor de la app (1 vez al mes basta).", go: "inversiones" },
       { k: "A", t: "Categorías con presupuesto menor que sus gastos fijos", v: presBajo, tip: "Presupuesto → sube el presupuesto de esas categorías (salen en naranja).", go: "presupuesto" },
       { k: "A", t: "Cuentas sin comprobar contra el banco", v: cnt(cuentasOk, (c) => A[c.nombre].sinComprobar), tip: "Cuentas → anota el saldo que muestra el banco.", go: "cuentas" },
+      { k: "E", t: "Errores en préstamos", v: cnt(M.prestamos, (o) => (o.revisar || "").startsWith("Error")), tip: "Préstamos → revisa la cuenta de cada préstamo.", go: "prestamos" },
+      { k: "A", t: "Cuotas de préstamos vencidas sin registrar", v: sum(M.prestamos, (o) => o.vencidas || 0), tip: "Préstamos → registra el pago de la cuota (o corrige la fecha del cronograma).", go: "prestamos" },
       { k: "A", t: "Movimientos importados por revisar", v: cnt(movs, (x) => x.m.porRevisar), tip: "Movimientos → filtro 'Por revisar' y apruébalos.", go: "movimientos?f=revisar" },
     ];
     M.controles.forEach((c) => (c.ok = c.k === "Z" ? Math.abs(c.v) < TOL : c.v === 0));
