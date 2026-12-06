@@ -68,7 +68,7 @@
     S.hipotecas = S.hipotecas.filter(Boolean);
     S.hipotecas.forEach((hp) => {
       hp.prepagos = Array.isArray(hp.prepagos) ? hp.prepagos : [];
-      hp.dobles = Object.assign({ activo: false, meses: [7, 12], monto: null }, hp.dobles || {});
+      hp.dobles = Object.assign({ activo: false, tipo: "plan", meses: [7, 12], monto: null }, hp.dobles || {});
       if (!Array.isArray(hp.dobles.meses)) hp.dobles.meses = [7, 12];
       if (!hp.modoPrepago) hp.modoPrepago = "plazo";
       if (hp.extraMensual === undefined) hp.extraMensual = 0;

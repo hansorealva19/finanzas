@@ -310,7 +310,7 @@
   const MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Set", "Oct", "Nov", "Dic"];
   function nuevaHipoteca(extra) {
     return Object.assign({ id: Store.nuevoId("hp"), nombre: "Simulación " + (S().hipotecas.length + 1), banco: "", plan: null, valor: null, inicial: null, tea: 0.08, plazoAnios: 20,
-      desgravamenMensual: 0.0005, seguroInmuebleAnual: 0.003, primeraCuota: null, extraMensual: 0, prepagos: [], dobles: { activo: false, meses: [7, 12], monto: null }, modoPrepago: "plazo" }, extra || {});
+      desgravamenMensual: 0.0005, seguroInmuebleAnual: 0.003, primeraCuota: null, extraMensual: 0, prepagos: [], dobles: { activo: false, tipo: "plan", meses: [7, 12], monto: null }, modoPrepago: "plazo" }, extra || {});
   }
   V.hipoteca = (M) => {
     const hs = S().hipotecas;
@@ -330,12 +330,16 @@
     const dob = hc.dobles;
     const dobles = h("div", { class: "form" },
       h("label", { class: "fld chk" }, h("span", { class: "fl" }, "Pagar cuotas dobles"), h("input", { type: "checkbox", checked: !!dob.activo, onchange: (e) => Store.change(() => (dob.activo = e.target.checked)) }),
-        h("small", null, "En esos meses pagan 2 cuotas: la normal y una segunda que va directo a capital.")),
+        h("small", null, "En esos meses pagan 2 cuotas: la normal y una segunda que va toda a capital.")),
       dob.activo ? h("div", { class: "fld" }, h("span", { class: "fl" }, "¿En qué meses?"), h("div", { class: "meses-chk" }, ...MESES.map((mn, i) => h("label", { class: "chk-line" },
         h("input", { type: "checkbox", checked: dob.meses.includes(i + 1), onchange: (e) => Store.change(() => { dob.meses = dob.meses.filter((x) => x !== i + 1); if (e.target.checked) dob.meses.push(i + 1); dob.meses.sort((a, b) => a - b); }) }), " " + mn)))) : null,
-      dob.activo ? h("label", { class: "fld" }, h("span", { class: "fl" }, "Monto de la segunda cuota (S/)"), UI.input({ type: "money", placeholder: "Igual a la cuota" }, dob.monto, (v) => Store.change(() => (dob.monto = v))),
+      dob.activo ? h("div", { class: "fld" }, h("span", { class: "fl" }, "¿Cómo son las cuotas dobles?"),
+        UI.seg([["plan", "Del banco (el plazo no cambia)"], ["extra", "Pago extra a capital"]], dob.tipo || "plan", (v) => Store.change(() => (dob.tipo = v))),
+        h("small", null, (dob.tipo || "plan") === "plan" ? "Como el BBVA: el crédito dura el plazo pactado y la cuota se calcula para 14 pagos al año. En esos meses pagan 2 cuotas (la 2da va toda a capital), por eso la cuota de los otros meses es más baja."
+          : "La 2da cuota es un pago adicional a una cuota normal ya calculada: adelanta capital y reduce el plazo o la cuota (según la opción de abajo).")) : null,
+      dob.activo && dob.tipo === "extra" ? h("label", { class: "fld" }, h("span", { class: "fl" }, "Monto de la segunda cuota (S/)"), UI.input({ type: "money", placeholder: "Igual a la cuota" }, dob.monto, (v) => Store.change(() => (dob.monto = v))),
         h("small", null, "Vacío = igual a la cuota del mes (capital + interés, sin seguros).")) : null,
-      h("div", { class: "fld" }, h("span", { class: "fl" }, "¿Qué hace el banco con lo que pagan a capital?"),
+      h("div", { class: "fld" }, h("span", { class: "fl" }, "¿Qué hace el banco con los pagos adelantados a capital?"),
         UI.seg([["plazo", "Reduce el plazo"], ["cuota", "Reduce la cuota"]], hc.modoPrepago || "plazo", (v) => Store.change(() => (hc.modoPrepago = v))),
         h("small", null, "Reducir el plazo ahorra más intereses; reducir la cuota baja lo que pagan cada mes. Pídanle al banco que lo confirme por escrito.")));
     const comp = hs.length > 1 ? UI.section("Comparar simulaciones", UI.table([{ label: "Simulación", html: (x) => `<a href="#/hipoteca?id=${encodeURIComponent(x.id)}">${esc(x.nombre)}</a>` + (x.banco ? " · " + esc(x.banco) : "") },
@@ -346,15 +350,17 @@
       fields: [{ key: "n", type: "number", label: "En la cuota N°" }, { key: "monto", type: "money", label: "Monto (S/)" }, { key: "nota", type: "text", label: "Nota (ej. gratificación)" }], newRow: () => ({ n: 12, monto: null, nota: "" }),
       sort: (a, b) => n(a.n) - n(b.n), title: (p) => "Cuota N° " + p.n + (rows[n(p.n) - 1] && rows[n(p.n) - 1].fecha ? " · " + fdate(rows[n(p.n) - 1].fecha) : ""), sub: (p) => esc(p.nota || ""), right: (p) => money(p.monto, "PEN"),
       help: "Ej.: gratificación o CTS. Usa la misma regla de arriba (reduce plazo o cuota)." });
-    const hayExtras = R.totDobles + R.totExtra > 0;
+    const hayExtras = R.totExtra > 0 || (!R.plan && R.totDobles > 0);
+    const nomMeses = dob.meses.map((x) => MESES[x - 1]).join(" y ");
     return VH.page("Simulador (método francés). Es aproximado: el cronograma y la Hoja Resumen del banco son la referencia oficial.",
       tabs, h("div", { class: "btns" }, btn("+ Nueva simulación", nueva), btn("⧉ Duplicar", () => { const nh = Object.assign(Store.clone(hc), { id: Store.nuevoId("hp"), nombre: (hc.nombre || "Simulación") + " (copia)" }); Store.change((s) => s.hipotecas.push(nh)); App.ui.hipSel = nh.id; App.go("hipoteca"); }),
         btn("Borrar", () => { if (confirm("¿Borrar la simulación " + (hc.nombre || "") + "?")) Store.change((s) => { s.hipotecas.splice(s.hipotecas.indexOf(hc), 1); App.ui.hipSel = null; }); }, "danger ghost"),
         hc.plan && S().planes.find((p) => p.nombre === hc.plan) ? h("a", { class: "btn ghost", href: "#/planes?id=" + encodeURIComponent(S().planes.find((p) => p.nombre === hc.plan).id) }, "🗓️ Ver proyecto") : null),
       UI.cards(UI.card("Préstamo", UI.mcell(R.monto, "PEN", { dec: 0 })) + UI.card("Cuota (capital + interés)", UI.mcell(R.cuota, "PEN"), "1ra con seguros: " + money(R.primera, "PEN")) +
-        (dob.activo ? UI.card("En meses de cuota doble", UI.mcell(R.cuota + (n(dob.monto) || R.cuota), "PEN"), dob.meses.map((x) => MESES[x - 1]).join(" y ") + " (+ seguros)") : "") +
+        (dob.activo ? UI.card("En " + nomMeses, UI.mcell(R.cuota + (R.plan ? R.cuota : n(dob.monto) || R.cuota), "PEN"), "2 cuotas (+ seguros)") : "") +
+        (R.plan ? UI.card("Si no tuviera cuotas dobles", UI.mcell(B.cuota, "PEN"), "cada mes · intereses " + money(B.totInt, "PEN", { dec: 0 })) : "") +
         UI.card("Cuotas hasta terminar", String(R.meses), (R.fin ? "termina " + fdate(R.fin) : "") + (R.ahorroMeses > 0 ? " · " + R.ahorroMeses + " menos" : "")) +
-        UI.card("Total de intereses", UI.mcell(R.totInt, "PEN", { dec: 0 }), hayExtras ? "sin extras: " + money(B.totInt, "PEN", { dec: 0 }) : "") +
+        UI.card("Total de intereses", UI.mcell(R.totInt, "PEN", { dec: 0 }), hayExtras || R.plan ? (R.plan ? "sin cuotas dobles: " : "sin extras: ") + money(B.totInt, "PEN", { dec: 0 }) : "") +
         (hayExtras ? UI.card("Intereses ahorrados", UI.mcell(R.ahorroInt + R.ahorroSeg, "PEN", { dec: 0 }), "intereses y seguros") : "") +
         (hc.modoPrepago === "cuota" && hayExtras ? UI.card("Cuota al final", UI.mcell(R.ultimaCuota, "PEN"), "empezó en " + money(R.cuota, "PEN")) : "") +
         UI.card("Total pagado", UI.mcell(R.totPagado, "PEN", { dec: 0 }), "incluye seguros y extras"), "c4"),
@@ -366,7 +372,7 @@
           .concat([{ name: "Interés", type: "bar", stack: "c", yAxisIndex: 1, data: rows.map((r) => r.int) }, { name: "Amortización", type: "bar", stack: "c", yAxisIndex: 1, data: rows.map((r) => r.amort + r.doble + r.prep) }]) }, 280)),
       UI.details("Cronograma completo (" + rows.length + " cuotas)", UI.table([{ label: "N°", html: (r) => String(r.k) }, { label: "Fecha", html: (r) => fdate(r.fecha) }, { label: "Saldo inicial", cls: "num", html: (r) => money(r.saldo) },
         { label: "Interés", cls: "num", html: (r) => money(r.int) }, { label: "Amortización", cls: "num", html: (r) => money(r.amort) }, { label: "Seguros", cls: "num", html: (r) => money(r.des + r.seg) },
-        { label: "Cuota del mes", cls: "num", html: (r) => `<b>${money(r.cuotaMes)}</b>` }, { label: "2da cuota (a capital)", cls: "num", html: (r) => money(r.doble) }, { label: "Otro pago a capital", cls: "num", html: (r) => money(r.prep) },
+        { label: "Cuota del mes", cls: "num", html: (r) => `<b>${money(r.cuotaMes)}</b>` }, { label: "2da cuota (va a capital)", cls: "num", html: (r) => money(r.doble) }, { label: "Otro pago a capital", cls: "num", html: (r) => money(r.prep) },
         { label: "Total del mes", cls: "num", html: (r) => money(r.pagoTotal) }, { label: "Saldo final", cls: "num", html: (r) => money(r.fin, null, { dash: false }) }], rows, { cls: "compact", stack: false, rowCls: (r) => (r.doble ? "hl" : "") })));
   };
   V.nuevaHipoteca = nuevaHipoteca;

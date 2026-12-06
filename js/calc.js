@@ -528,29 +528,42 @@
       h = h || {};
       const monto = Math.max(n(h.valor) - n(h.inicial), 0);
       const tem = Math.pow(1 + n(h.tea), 1 / 12) - 1, N = Math.round(n(h.plazoAnios) * 12);
-      const cuota0 = N > 0 ? r2(pmt(monto, tem, N)) : 0;
-      const pre = {}; if (!sinExtras) (h.prepagos || []).forEach((p) => { if (n(p.n)) pre[n(p.n)] = (pre[n(p.n)] || 0) + n(p.monto); });
       const dob = h.dobles || {}, dMeses = (dob.meses || []).map(Number);
-      const reducirCuota = h.modoPrepago === "cuota";
+      // "plan": cuotas dobles del banco (ej. BBVA, julio y diciembre): el plazo NO cambia; la cuota se calcula para 14 pagos al año
+      //         y en esos meses se paga 2 veces la cuota (la 2da va toda a capital).  "extra": la 2da cuota es un pago adicional que adelanta capital.
+      const plan = !sinExtras && dob.activo && (dob.tipo || "plan") === "plan" && dMeses.length > 0;
       const fechaK = (k) => { if (!h.primeraCuota) return ""; const [y, m, d] = h.primeraCuota.split("-").map(Number); return U.dateYMD(y, m + k - 1, d); };
+      const mesDe = (k) => { const f = fechaK(k); return f ? +f.slice(5, 7) : ((k - 1) % 12) + 1; };
+      // cuota que deja el saldo P en cero en la cuota N, empezando en la cuota k0 (con pesos 2 en los meses dobles si es "plan")
+      const cuotaDesde = (P, k0) => {
+        const rest = N - k0 + 1; if (rest <= 0) return P;
+        if (!plan) return pmt(P, tem, rest);
+        let den = 0; for (let k = k0; k <= N; k++) den += (dMeses.includes(mesDe(k)) ? 2 : 1) * Math.pow(1 + tem, N - k);
+        return (P * Math.pow(1 + tem, rest)) / den;
+      };
+      const cuota0 = N > 0 ? r2(cuotaDesde(monto, 1)) : 0;
+      const pre = {}; if (!sinExtras) (h.prepagos || []).forEach((p) => { if (n(p.n)) pre[n(p.n)] = (pre[n(p.n)] || 0) + n(p.monto); });
+      const reducirCuota = h.modoPrepago === "cuota";
       const rows = []; let saldo = monto, k = 1, cuota = cuota0;
       while (saldo > TOL && k <= 600 && monto > 0 && N > 0) {
-        const fecha = fechaK(k), mesNum = fecha ? +fecha.slice(5, 7) : ((k - 1) % 12) + 1;
+        const fecha = fechaK(k), esDoble = dMeses.includes(mesDe(k));
         const int = r2(saldo * tem);
         const amort = k >= N ? saldo : Math.min(r2(cuota - int), saldo);
         let doble = 0;
-        if (!sinExtras && dob.activo && dMeses.includes(mesNum)) doble = !blank(dob.monto) && n(dob.monto) > 0 ? n(dob.monto) : cuota;
+        if (plan && esDoble) doble = cuota;
+        else if (!sinExtras && dob.activo && !plan && esDoble) doble = !blank(dob.monto) && n(dob.monto) > 0 ? n(dob.monto) : cuota;
         const extra = sinExtras ? 0 : n(h.extraMensual) + (pre[k] || 0);
         const rest = r2(saldo - amort);
         const dobleR = Math.min(doble, rest), extraR = Math.min(extra, r2(rest - dobleR));
         const des = r2(saldo * n(h.desgravamenMensual)), seg = r2((n(h.valor) * n(h.seguroInmuebleAnual)) / 12);
         const fin = r2(rest - dobleR - extraR);
         rows.push({ k, fecha, saldo, int, amort, des, seg, cuota, cuotaMes: r2(int + amort + des + seg), doble: dobleR, prep: extraR, pagoTotal: r2(int + amort + des + seg + dobleR + extraR), fin });
-        if (reducirCuota && dobleR + extraR > 0 && k < N && fin > TOL) cuota = r2(pmt(fin, tem, N - k));
+        const adelanto = extraR + (plan ? 0 : dobleR);
+        if (reducirCuota && adelanto > 0 && k < N && fin > TOL) cuota = r2(cuotaDesde(fin, k + 1));
         saldo = fin; k++;
       }
       const totInt = sum(rows, (r) => r.int), totSeg = sum(rows, (r) => r.des + r.seg);
-      return { h, monto, tem, N, cuota: cuota0, rows, totInt, totSeg, totPagado: sum(rows, (r) => r.pagoTotal), meses: rows.length,
+      return { h, monto, tem, N, cuota: cuota0, plan, rows, totInt, totSeg, totPagado: sum(rows, (r) => r.pagoTotal), meses: rows.length,
         primera: rows[0] ? rows[0].cuotaMes : 0, ultimaCuota: rows.length ? rows[rows.length - 1].cuota : 0,
         totDobles: sum(rows, (r) => r.doble), totExtra: sum(rows, (r) => r.prep), fin: rows.length ? rows[rows.length - 1].fecha : "" };
     };
