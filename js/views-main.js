@@ -47,6 +47,8 @@
       else if (x.paraEf !== tit2) chips.push(VH.chip(x.paraEf, "De " + x.paraEf));
     }
     if (m.categoria === "Liquidación pareja") chips.push(VH.chip("Compartido", "Saldar deuda"));
+    if (x.tercero > 0) chips.push(`<span class="badge b-ok">↩ ${esc(m.tercero)} devuelve ${esc(money(x.tercero, x.moneda))}</span>`);
+    if (x.devol > 0) chips.push(`<span class="badge b-ok">Devolución de ${esc(m.devolucionDe)}</span>`);
     if (n(m.cuotas) > 1) chips.push(`<span class="badge b-info">${m.cuotas} cuotas</span>`);
     if (m.porRevisar) chips.push(`<span class="badge b-warn">Por revisar</span>`);
     if (x.revisar) chips.push(UI.badge(x.revisar.replace(/^(Error|Aviso): /, (a) => a)));
@@ -55,6 +57,30 @@
       h("span", { class: "mv-main" }, h("span", { class: "mv-tit" }, tit), h("span", { class: "mv-sub", html: sub }), chips.length ? h("span", { class: "mv-chips", html: chips.join(" ") }) : null),
       h("span", { class: "mv-r", html: VH.montoMov(x) + (m.registradoPor ? `<small>✍ ${esc(m.registradoPor)}</small>` : "") }));
   };
+  // Lo que te deben otras personas (mamá, amigos…) con botón "Me devolvió"
+  VH.catDevolucion = () => {
+    const ing = S().categorias.ingreso;
+    const c = ing.find((x) => x.nombre === "Reembolsos") || ing.find((x) => /reemb|devol/i.test(x.nombre));
+    if (c) return c.nombre;
+    ing.push({ nombre: "Devoluciones", esperadoPEN: 0, esperadoUSD: 0 }); return "Devoluciones";
+  };
+  VH.meDevolvio = (M, t) => {
+    const d = { monto: t.saldo > 0 ? t.saldo : null, cuenta: VH.cuentasNombres().find((k) => { const c = VH.ctaDe(k); return c.titular === t.acreedor && c.moneda === t.moneda && ["Banco", "Billetera", "Efectivo"].includes(c.tipo); }) || null, fecha: U.today() };
+    const form = UI.form([{ key: "monto", type: "money", label: "¿Cuánto te devolvió? (" + (t.moneda === "USD" ? "US$" : "S/") + ")", info: "Puede ser todo o solo una parte. Lo que falte sigue apareciendo como deuda." },
+      { key: "cuenta", type: "select", label: "¿A qué cuenta llegó?", info: "La cuenta donde te cayó la plata (Yape, Plin, transferencia o efectivo).", options: () => VH.cuentasOpts((c) => c.moneda === t.moneda && !["Tarjeta de crédito", "Préstamo", "Inmueble"].includes(c.tipo)) },
+      { key: "fecha", type: "date", label: "Fecha" }], d);
+    UI.modal(t.persona + " te devolvió", h("div", null, form, UI.note("Se registra como devolución: baja lo que te debe y no cuenta como ingreso.")), [{ label: "Guardar", cls: "primary", onclick: () => {
+      if (!(n(d.monto) > 0) || !d.cuenta || !d.fecha) { alert("Completa el monto, la cuenta y la fecha."); return false; }
+      const cat = VH.catDevolucion();
+      Store.change((s) => s.movimientos.push(Object.assign({ fecha: d.fecha, tipo: "Ingreso", categoria: cat, descripcion: "Devolución de " + t.persona, cuenta: d.cuenta, monto: n(d.monto), cuotas: null,
+        para: t.acreedor === VH.ctaDe(d.cuenta).titular ? null : t.acreedor, pago: null, destino: null, recibido: null, pctP1: null, montoP1: null, notas: null, devolucionDe: t.persona, id: Store.nextId(), porRevisar: false },
+        window.Nube && Nube.activa() ? { registradoPor: Nube.persona, registradoEn: new Date().toISOString() } : {})));
+      UI.toast("✓ Registrado");
+    } }]);
+  };
+  VH.tercerosCards = (M, who) => (M.tercerosDe ? M.tercerosDe(who) : []).filter((t) => t.saldo > 0.004).map((t) => h("div", { class: "terc" },
+    h("div", null, h("div", { class: "t-l" }, "↩ " + t.persona + " te debe " + money(t.saldo, t.moneda)), h("div", { class: "t-s" }, (t.acreedor === "Compartido" ? "A los dos · " : "") + "De " + t.items.filter((x) => x.tercero > 0).length + " pago(s) que hiciste por " + t.persona + ". ", h("a", { href: "#/compartido" }, "Ver detalle"))),
+    h("button", { type: "button", class: "btn primary", onclick: () => VH.meDevolvio(M, t) }, "Me devolvió")));
   VH.movLista = (xs, M, opts = {}) => {
     const box = h("div", { class: "mvlist" });
     let last = null;
@@ -96,6 +122,7 @@
     kids.push(seg);
     if (ver === "Compartido") kids.push(...inicioCompartido(M, mes));
     else kids.push(...inicioPersona(M, ver, yo, mes));
+    if (ver !== "Compartido") kids.splice(1, 0, ...VH.tercerosCards(M, ver));
     if (M.nErrores) kids.push(h("a", { href: "#/control", class: "banner err" }, "✗ Hay " + M.nErrores + " control(es) por corregir: toca para ver qué."));
     return VH.page(ver === yo ? `Hola, <b>${esc(yo)}</b> 👋 Esto es lo tuyo en <b>${fmonth(mes)}</b>.` : `Lo de <b>${esc(ver)}</b> en <b>${fmonth(mes)}</b>.`, ...kids);
   };
@@ -208,9 +235,11 @@
   V.nuevoMovimiento = (M, preset) => V.formMovimiento(M || App.M, null, preset);
   V.formMovimiento = (M, mov, preset) => {
     M = M || App.M;
+    UI.infoAbierta = {};
     const nuevo = !mov, yo = App.yo();
     const m = Object.assign({ fecha: U.today(), tipo: "Gasto", categoria: null, descripcion: "", cuenta: null, monto: null, cuotas: null, para: null, pago: null,
-      destino: null, recibido: null, pctP1: null, montoP1: null, notas: "" }, Store.clone(preset || mov || {}));
+      destino: null, recibido: null, pctP1: null, montoP1: null, notas: "", tercero: null, montoTercero: null, devolucionDe: null }, Store.clone(preset || mov || {}));
+    m._otro = !U.blank(m.tercero);
     const original = mov;
     delete m.id; delete m.porRevisar; delete m.registradoPor; delete m.registradoEn; delete m.editadoPor;
     if (nuevo && !preset) {
@@ -223,6 +252,7 @@
     const titularDe = (cta) => { const c = VH.ctaDe(cta); return !c.titular ? null : c.titular === "Ambos" ? "Compartido" : c.titular; };
     const autoPara = () => (m._rep !== "regla" && m.tipo === "Gasto" ? "Compartido" : titularDe(m.cuenta));
     const efPara = () => m.para || autoPara();
+    const otros = () => (M.nombresTerceros || []).slice();
     const esTarjeta = () => VH.ctaDe(m.cuenta).tipo === "Tarjeta de crédito";
     const moneda = () => VH.curOf(m.cuenta) || "PEN";
     const simb = () => (moneda() === "USD" ? "US$" : "S/");
@@ -234,7 +264,12 @@
     const preview = h("div", { class: "preview" });
     const pintar = () => {
       const v = n(m.monto), cur = moneda(), lines = [];
-      if (m.tipo === "Gasto" && v > 0) {
+      if (m.tipo === "Gasto" && v > 0 && m._otro) {
+        const quien = (m.tercero || "").trim() || "esa persona", dev = blank(m.montoTercero) ? v : Math.min(n(m.montoTercero), v), propio = v - dev;
+        lines.push(`<b>${esc(quien)}</b> te devolverá ${money(dev, cur, { dash: false })}. Eso no cuenta como gasto tuyo.`);
+        if (propio > 0.004) lines.push(`Lo tuyo: ${money(propio, cur, { dash: false })} (cuenta en el presupuesto de <b>${esc(titularDe(m.cuenta) === "Compartido" ? "los dos" : titularDe(m.cuenta) || "")}</b>).`);
+        lines.push("Cuando te devuelva, toca <b>Me devolvió</b> en Inicio.");
+      } else if (m.tipo === "Gasto" && v > 0) {
         const para = efPara(), pago = m.pago || (titularDe(m.cuenta) === "Compartido" ? "Común" : titularDe(m.cuenta));
         if (para === "Compartido") {
           let p1;
@@ -249,8 +284,10 @@
           else lines.push("Pagado desde una cuenta de los dos: nadie le debe al otro.");
         } else if (para && pago && pago !== "Común" && para !== pago) lines.push(`Lo pagó ${esc(pago)} pero es de ${esc(para)} → <b>${esc(para)} le debe ${money(v, cur, { dash: false })}</b>.`);
         else if (para) lines.push(`Gasto de <b>${esc(para)}</b>.`);
+        if (para && para !== "Compartido" && pago && pago !== "Común" && para !== pago) lines.push("Cuando te devuelva, toca <b>Saldar</b> en Compartido.");
         if (n(m.cuotas) > 1) lines.push(`${m.cuotas} cuotas de ${money(v / n(m.cuotas), cur)} (cuenta completo en ${fmonth(U.ym(m.fecha))}).`);
       }
+      if (m.tipo === "Ingreso" && m.devolucionDe && v > 0) lines.push(`Es una devolución de <b>${esc(m.devolucionDe)}</b>: baja lo que te debe y no cuenta como ingreso.`);
       if (m.categoria === "Liquidación pareja" && v > 0) {
         const pago = m.pago || titularDe(m.cuenta);
         lines.push(pago === P1 || pago === P2 ? `<b>${esc(pago)}</b> le paga a ${esc(pago === P1 ? P2 : P1)}: se descuenta de lo que le debe.` : "Indica en 'Pagó' quién entrega el dinero.");
@@ -260,43 +297,75 @@
       preview.innerHTML = lines.map((l) => `<p>${l}</p>`).join("");
       preview.hidden = !lines.length;
     };
+    const I = {
+      tipo: "<b>Gasto</b>: pagaste algo (compras, servicios, Yape a alguien por algo).<br><b>Ingreso</b>: te entró plata nueva (sueldo, intereses, un regalo, una devolución).<br><b>Transferencia</b>: moviste plata entre tus propias cuentas: pagar la tarjeta, cambiar dólares, mandar a tu ahorro. No es gasto ni ingreso.",
+      monto: "Lo que pagaste o recibiste, tal como sale en el banco. Si fue en cuotas con la tarjeta, pon el <b>total</b> de la compra.",
+      cuenta: "La cuenta, billetera o tarjeta de donde salió (o a donde entró) la plata. Así el saldo de la app cuadra con el banco.",
+      categoria: "En qué se fue la plata (o de dónde vino). Sirve para el presupuesto. Los botones de abajo son las que más usas.",
+      descripcion: "Opcional. Algo que te ayude a reconocerlo después: la tienda, la persona, para qué fue.",
+      fecha: "El día en que se hizo el pago o llegó la plata (no el día en que lo registras).",
+      destino: "La otra cuenta tuya a donde llegó la plata (ej. la tarjeta que pagaste, tu alcancía, tu cuenta en dólares).",
+      recibido: "Solo si cambiaste de moneda: cuánto llegó en la otra moneda. Con eso la app saca el tipo de cambio real.",
+      para: "<b>¿Para quién era?</b><br>• Tu nombre: era tuyo.<br>• Tu pareja: lo pagaste tú pero era suyo → te lo debe (luego tocan <b>Saldar</b>).<br>• <b>Compartido</b>: era de los dos; se reparte según su regla.<br>• <b>Otra persona</b>: lo pagaste por alguien de fuera (ej. tu mamá) y te lo va a devolver; no cuenta como gasto tuyo.",
+      _rep: "Cómo se divide este gasto compartido. <b>Regla</b>: la que tienen configurada (ej. 50/50). <b>Por monto</b> o <b>Por %</b>: si esta vez acordaron otra cosa.",
+      tercero: "El nombre de quien te lo va a devolver. Usa siempre el mismo nombre (ej. <b>Mamá</b>) para que la app sume todo lo que te debe.",
+      _cuanto: "<b>Todo</b>: era 100% de esa persona (ej. su recibo de luz).<br><b>Solo una parte</b>: una parte era tuya y otra te la cubre (ej. tu seguro, del que tu mamá paga S/ 200).",
+      montoTercero: "Cuánto de este pago te devuelve esa persona. El resto queda como gasto tuyo.",
+      devolucionDe: "Si esta plata es alguien devolviéndote lo que pagaste por él/ella, elige quién. Así baja lo que te debe y no se cuenta como ingreso.",
+      pago: "Solo si el dinero lo puso alguien distinto al dueño de la cuenta (ej. Fiorella te pasó la plata y tú pagaste). Normalmente déjalo vacío.",
+      cuotas: "Solo para compras con tarjeta en cuotas <b>sin intereses</b>. Vacío = compra normal.",
+      notas: "Cualquier detalle. Si un movimiento repetido es correcto (dos compras iguales el mismo día), escribe <b>OK</b> al inicio.",
+    };
     const fields = [
-      { key: "tipo", type: "seg", options: [["Gasto", "Gasto"], ["Ingreso", "Ingreso"], ["Transferencia", "Transferencia"]], segCls: "tipo-seg", set: (o, v) => {
+      { key: "tipo", type: "seg", label: "¿Qué pasó?", info: I.tipo, options: [["Gasto", "Gasto"], ["Ingreso", "Ingreso"], ["Transferencia", "Transferencia"]], segCls: "tipo-seg", set: (o, v) => {
         o.tipo = v || "Gasto";
         const ok = VH.catOpts(o.tipo).flatMap((x) => (x.group ? x.items : [x]));
         if (!ok.includes(o.categoria)) o.categoria = null;
         if (o.tipo !== "Transferencia") { o.destino = null; o.recibido = null; }
-        if (o.tipo !== "Gasto") { o.cuotas = null; o.pctP1 = null; o.montoP1 = null; o._rep = "regla"; }
+        if (o.tipo !== "Gasto") { o.cuotas = null; o.pctP1 = null; o.montoP1 = null; o._rep = "regla"; o._otro = false; o.tercero = null; o.montoTercero = null; }
+        if (o.tipo !== "Ingreso") o.devolucionDe = null;
       } },
-      { key: "monto", type: "money", label: () => "Monto (" + simb() + ")", cls: "big", live: true, placeholder: "0.00", help: (o) => (o.tipo === "Gasto" && esTarjeta() ? "Si es en cuotas, el monto TOTAL de la compra." : "") },
-      { key: "cuenta", type: "select", label: (o) => (o.tipo === "Ingreso" ? "¿A qué cuenta entró?" : o.tipo === "Transferencia" ? "Sale de" : "¿Con qué pagaste?"), options: () => VH.cuentasOpts((c) => c.tipo !== "Inmueble"), placeholder: "Elige la cuenta" },
-      { key: "categoria", type: "select", label: "Categoría", options: () => VH.catOpts(m.tipo), placeholder: "Elige la categoría" },
+      { key: "monto", type: "money", label: () => "Monto (" + simb() + ")", info: I.monto, cls: "big", live: true, placeholder: "0.00", help: (o) => (o.tipo === "Gasto" && esTarjeta() ? "Si es en cuotas, el monto TOTAL de la compra." : "") },
+      { key: "cuenta", type: "select", info: I.cuenta, label: (o) => (o.tipo === "Ingreso" ? "¿A qué cuenta entró?" : o.tipo === "Transferencia" ? "Sale de" : "¿Con qué pagaste?"), options: () => VH.cuentasOpts((c) => c.tipo !== "Inmueble"), placeholder: "Elige la cuenta" },
+      { key: "categoria", type: "select", label: "Categoría", info: I.categoria, options: () => VH.catOpts(m.tipo), placeholder: "Elige la categoría" },
       { type: "html", html: (o) => { const fr = frecuentes().filter((c) => c !== o.categoria); return fr.length ? h("div", { class: "quick" }, ...fr.map((c) => h("button", { type: "button", class: "fchip", onclick: () => { o.categoria = c; form.redraw(); pintar(); } }, c))) : ""; } },
-      { key: "descripcion", type: "text", label: "Descripción", placeholder: "Ej.: Wong, Uber, almuerzo con…" },
-      { key: "fecha", type: "date", label: "Fecha" },
-      { key: "destino", type: "select", label: "Llega a (cuenta destino)", options: () => VH.cuentasOpts((c) => c.nombre !== m.cuenta), show: (o) => o.tipo === "Transferencia", placeholder: "Elige la cuenta destino" },
-      { key: "recibido", type: "money", live: true, label: (o) => "Monto recibido (" + (VH.curOf(o.destino) === "USD" ? "US$" : "S/") + ")", show: (o) => o.tipo === "Transferencia" && o.destino && VH.curOf(o.destino) && VH.curOf(o.destino) !== moneda(), help: "Cambio de moneda: cuánto llegó en la otra moneda." },
-      { key: "para", type: "seg", label: (o) => (o.tipo === "Ingreso" ? "¿De quién es este ingreso?" : "¿De quién es este gasto?"), show: (o) => o.tipo !== "Transferencia" && o.cuenta,
-        options: () => [[P1, P1], [P2, P2], ["Compartido", "Compartido"]], get: () => efPara(), set: (o, v) => { o.para = v === autoPara() && o._rep === "regla" ? null : v; if (v !== "Compartido") { o._rep = "regla"; o.pctP1 = null; o.montoP1 = null; } },
-        help: (o) => (o.tipo === "Gasto" ? "Si no tocas nada, es del dueño de la cuenta. <b>Compartido</b> = de los dos." : "") },
-      { key: "_rep", type: "seg", label: "¿Cómo se reparte?", show: (o) => o.tipo === "Gasto" && efPara() === "Compartido",
+      { key: "descripcion", type: "text", label: "Descripción", info: I.descripcion, placeholder: "Ej.: Wong, Uber, luz de mamá…" },
+      { key: "fecha", type: "date", label: "Fecha", info: I.fecha },
+      { key: "destino", type: "select", label: "Llega a (cuenta destino)", info: I.destino, options: () => VH.cuentasOpts((c) => c.nombre !== m.cuenta), show: (o) => o.tipo === "Transferencia", placeholder: "Elige la cuenta destino" },
+      { key: "recibido", type: "money", live: true, info: I.recibido, label: (o) => "Monto recibido (" + (VH.curOf(o.destino) === "USD" ? "US$" : "S/") + ")", show: (o) => o.tipo === "Transferencia" && o.destino && VH.curOf(o.destino) && VH.curOf(o.destino) !== moneda(), help: "Cambio de moneda: cuánto llegó en la otra moneda." },
+      { key: "para", type: "seg", info: I.para, label: (o) => (o.tipo === "Ingreso" ? "¿De quién es este ingreso?" : "¿Para quién era?"), show: (o) => o.tipo !== "Transferencia" && o.cuenta,
+        options: (o) => [[P1, P1], [P2, P2], ["Compartido", "Compartido"]].concat(m.tipo === "Gasto" ? [["__otro", "Otra persona"]] : []),
+        get: () => (m._otro ? "__otro" : efPara()),
+        set: (o, v) => {
+          if (v === "__otro") { o._otro = true; o.tercero = o.tercero || (otros().length === 1 ? otros()[0] : ""); o.para = null; o._rep = "regla"; o.pctP1 = null; o.montoP1 = null; return; }
+          o._otro = false; o.tercero = null; o.montoTercero = null;
+          o.para = v === autoPara() && o._rep === "regla" ? null : v; if (v !== "Compartido") { o._rep = "regla"; o.pctP1 = null; o.montoP1 = null; } },
+        help: (o) => (o.tipo === "Gasto" && !o._otro ? "Si no tocas nada, es del dueño de la cuenta." : "") },
+      { key: "tercero", type: "text", label: "¿Quién te lo devuelve?", info: I.tercero, placeholder: "Ej.: Mamá", show: (o) => o.tipo === "Gasto" && o._otro, live: true },
+      { type: "html", html: (o) => (o.tipo === "Gasto" && o._otro && otros().length ? h("div", { class: "quick" }, ...otros().filter((x) => x !== o.tercero).map((x) => h("button", { type: "button", class: "fchip", onclick: () => { o.tercero = x; form.redraw(); pintar(); } }, x))) : "") },
+      { key: "_cuanto", type: "seg", label: "¿Cuánto te devuelve?", info: I._cuanto, show: (o) => o.tipo === "Gasto" && o._otro, options: [["todo", "Todo"], ["parte", "Solo una parte"]],
+        get: (o) => (blank(o.montoTercero) && !o._parte ? "todo" : "parte"), set: (o, v) => { o._parte = v === "parte"; if (v === "todo") o.montoTercero = null; } },
+      { key: "montoTercero", type: "money", live: true, label: () => "¿Cuánto te devuelve? (" + simb() + ")", info: I.montoTercero, show: (o) => o.tipo === "Gasto" && o._otro && (o._parte || !blank(o.montoTercero)), help: "El resto es gasto tuyo." },
+      { key: "devolucionDe", type: "select", label: "¿Es una devolución de alguien?", info: I.devolucionDe, placeholder: "No, es un ingreso normal", options: () => otros(), show: (o) => o.tipo === "Ingreso" && (otros().length || o.devolucionDe) },
+      { key: "_rep", type: "seg", label: "¿Cómo se reparte?", info: I._rep, show: (o) => o.tipo === "Gasto" && !o._otro && efPara() === "Compartido",
         options: () => { const rr = M.reglaPara(m.fecha || M.HOY); return [["regla", "Regla (" + (rr ? (rr.regla === "Fijo" ? pct(rr.pctP1, 0) + " / " + pct(1 - n(rr.pctP1), 0) : rr.regla) : "50/50") + ")"], ["monto", "Por monto"], ["pct", "Por %"]]; },
         set: (o, v) => { o._rep = v || "regla"; if (v !== "monto") o.montoP1 = null; if (v !== "pct") o.pctP1 = null; if (v !== "regla") o.para = "Compartido"; } },
-      { key: "montoP1", type: "money", live: true, label: () => "¿Cuánto le toca a " + P1 + "? (" + simb() + ")", show: (o) => o.tipo === "Gasto" && efPara() === "Compartido" && o._rep === "monto", help: () => "El resto es de " + P2 + "." },
-      { key: "pctP1", type: "percent", live: true, label: () => "% que le toca a " + P1, show: (o) => o.tipo === "Gasto" && efPara() === "Compartido" && o._rep === "pct", help: () => "Ej.: 33 → el 67% es de " + P2 + "." },
+      { key: "montoP1", type: "money", live: true, label: () => "¿Cuánto le toca a " + P1 + "? (" + simb() + ")", show: (o) => o.tipo === "Gasto" && !o._otro && efPara() === "Compartido" && o._rep === "monto", help: () => "El resto es de " + P2 + "." },
+      { key: "pctP1", type: "percent", live: true, label: () => "% que le toca a " + P1, show: (o) => o.tipo === "Gasto" && !o._otro && efPara() === "Compartido" && o._rep === "pct", help: () => "Ej.: 33 → el 67% es de " + P2 + "." },
       { key: "pago", type: "seg", toggle: true, label: "¿Quién entrega el dinero?", show: (o) => o.categoria === "Liquidación pareja", options: () => [[P1, P1], [P2, P2]] },
       { type: "html", html: () => preview },
-      { key: "cuotas", type: "number", label: "Cuotas sin intereses", show: (o) => o.tipo === "Gasto" && esTarjeta(), placeholder: "Vacío = compra directa", help: "Solo si compraste en cuotas sin intereses (ej.: 6)." },
+      { key: "cuotas", type: "number", label: "Cuotas sin intereses", info: I.cuotas, show: (o) => o.tipo === "Gasto" && esTarjeta(), placeholder: "Vacío = compra directa", help: "Solo si compraste en cuotas sin intereses (ej.: 6)." },
       { type: "html", html: (o) => h("details", { class: "more", open: !!(o.pago && o.categoria !== "Liquidación pareja") || !!o.notas },
-        h("summary", null, "Más opciones (quién pagó, notas)"),
+        h("summary", null, "Más opciones (quién puso la plata, notas)"),
         UI.form([
-          { key: "pago", type: "seg", toggle: true, label: "¿Pagó otra persona?", show: (x) => x.categoria !== "Liquidación pareja" && x.tipo === "Gasto",
-            options: () => [[P1, P1], [P2, P2], ["Común", "Cuenta común"]], help: "Déjalo sin marcar: se toma el dueño de la cuenta. Úsalo solo si lo pagó alguien distinto." },
-          { key: "notas", type: "textarea", label: "Notas", help: "Escribe OK al inicio si es un duplicado a propósito." }], o, () => pintar())) },
+          { key: "pago", type: "seg", toggle: true, label: "¿Puso la plata otra persona?", info: I.pago, show: (x) => x.categoria !== "Liquidación pareja" && x.tipo === "Gasto",
+            options: () => [[P1, P1], [P2, P2], ["Común", "Cuenta común"]], help: "Déjalo sin marcar: se toma el dueño de la cuenta." },
+          { key: "notas", type: "textarea", label: "Notas", info: I.notas }], o, () => pintar())) },
     ];
-    const form = UI.form(fields, m, (k) => { pintar(); if (k === "cuenta" || k === "tipo" || k === "destino" || k === "para" || k === "_rep") form.redraw(); });
+    const form = UI.form(fields, m, (k) => { pintar(); if (["cuenta", "tipo", "destino", "para", "_rep", "_cuanto", "devolucionDe"].includes(k)) form.redraw(); });
     pintar();
-    const limpiar = (o) => { const x = Object.assign({}, o); delete x._rep; ["descripcion", "notas"].forEach((k) => { if (x[k] === "") x[k] = null; }); if (x.tipo !== "Transferencia") { x.destino = null; x.recibido = null; } return x; };
+    const limpiar = (o) => { const x = Object.assign({}, o); delete x._rep; if (!x._otro || x.tipo !== "Gasto") { x.tercero = null; x.montoTercero = null; } else { x.tercero = (x.tercero || "").trim() || null; x.para = null; x.pctP1 = null; x.montoP1 = null; }
+      if (!x._parte && x._otro) x.montoTercero = blank(x.montoTercero) ? null : x.montoTercero; if (x.tipo !== "Ingreso") x.devolucionDe = null; delete x._otro; delete x._parte; delete x._cuanto; ["descripcion", "notas"].forEach((k) => { if (x[k] === "") x[k] = null; }); if (x.tipo !== "Transferencia") { x.destino = null; x.recibido = null; } return x; };
     const validar = (x) => {
       const mm = Object.assign({ id: original ? original.id : -1 }, x);
       const S2 = Object.assign({}, S(), { movimientos: S().movimientos.filter((y) => !original || y.id !== original.id).concat([mm]) });
@@ -308,6 +377,8 @@
     const guardar = (otro) => {
       const x = limpiar(m);
       if (!x.cuenta || !x.categoria || !(n(x.monto) > 0) || !x.fecha) { alert("Completa monto, cuenta, categoría y fecha."); return false; }
+      if (m._otro && !x.tercero) { alert("Escribe quién te lo devuelve (ej.: Mamá)."); return false; }
+      if (m._otro && m._parte && !(n(x.montoTercero) > 0)) { alert("Escribe cuánto te devuelve."); return false; }
       if (!validar(x)) return false;
       const quien = window.Nube && Nube.activa() ? Nube.persona : "";
       App.ui.ultCuenta = Object.assign(App.ui.ultCuenta || {}, { [yo]: x.cuenta });
@@ -340,26 +411,25 @@
   // ------------------------------------------------------------------ GUÍA
   V.guia = (M) => {
     const P1 = M.P1;
+    const P2 = M.P2;
     const casos = [
-      ["🛒", "Compra, o Yape/Plin a una persona", "Gasto · la categoría que corresponda · la cuenta o tarjeta con que pagaste.", "Si no tocas '¿De quién es?', es tuyo. Yape/Plin sin detalle → 'Otros gastos'."],
-      ["💳", "Compra con tarjeta en cuotas sin intereses", "Gasto · monto TOTAL · en 'Cuotas' el número de cuotas.", "Cuenta completo en el mes de compra; en Tarjetas ves las cuotas que vienen."],
-      ["💑", "Gasto de los dos, mitad y mitad", "Gasto desde la cuenta de quien pagó · ¿De quién es? = Compartido.", "La app calcula sola quién le debe a quién."],
-      ["🤝", "Gasto de los dos con otro acuerdo (60: " + P1 + " 20, la otra parte 40)", "Gasto 60 · Compartido · ¿Cómo se reparte? = Por monto → 20.", "O 'Por %' (ej. 33%). Queda anotado en ese gasto."],
-      ["💸", "Saldar lo que se deben", "En Compartido toca 'Saldar' (o Transferencia → Liquidación pareja, de la cuenta de quien paga a la de quien recibe).", "Se puede pagar soles con dólares: pon el monto recibido."],
-      ["🔁", "Plata que se pasan sin que sea deuda", "Quien da: Gasto 'Pareja (sin detalle)'. Quien recibe: Ingreso 'De la pareja (sin detalle)'.", "En el Resumen de los dos no cuenta (se anula)."],
-      ["💼", "Cobraste tu sueldo", "Ingreso · Sueldo · tu cuenta sueldo · monto neto.", "Una vez por cada depósito, con la fecha real."],
-      ["↩️", "Te devuelven algo que pagaste por otra persona", "Ingreso · Reembolsos · la cuenta donde llegó.", "Ej.: servicios que pagas y te reembolsan."],
-      ["🏦", "Pagaste la tarjeta", "Transferencia · Pago de tarjeta · del banco → a la tarjeta.", "No es gasto: el gasto se registró al comprar."],
-      ["💱", "Cambiaste dólares a soles (Tkambio, cambista…)", "Transferencia · Cambio de moneda · de la cuenta US$ → a la cuenta S/ · monto recibido = soles que llegaron.", "Guarda tu tipo de cambio real."],
-      ["↔️", "Plata entre tus cuentas o a la alcancía", "Transferencia · Entre cuentas / Aporte a inversión / ahorro.", "No es gasto ni ingreso."],
-      ["📈", "El banco te pagó intereses", "Ingreso · Intereses y dividendos · la cuenta de ahorros.", "El dato exacto del estado de cuenta."],
-      ["🌱", "Aporte a Tyba", "Transferencia · Aporte a inversión / ahorro · al Tyba.", "A fin de mes anota su valor en Inversiones."],
-      ["🤝", "Pagaste la cuota de un préstamo", "Préstamos → el préstamo → 'Registrar pago de la cuota'.", "La app separa el interés (Gasto) y el capital (Transferencia a la cuenta del préstamo) según el cronograma."],
-      ["🗓️", "Pagaste algo de un proyecto (ej. la inicial del depa)", "Transferencia · Aporte al departamento · de tu banco → a la cuenta del proyecto.", "En Proyectos se marca ✓ el pago del cronograma."],
-      ["❔", "No sabes qué fue", "Gasto u Ingreso · Otros gastos / Otros ingresos.", "Escribe en Notas qué averiguar."],
-      ["⚖️", "El saldo no cuadra con el banco", "Gasto u Ingreso · Ajuste de saldo (−)/(+) · la diferencia.", "Solo después de buscar el movimiento que falta."],
+      ["🛒", "Compraste algo para ti", "<b>+</b> → Gasto → monto → con qué pagaste → categoría.", "Si no tocas '¿Para quién era?', es tuyo."],
+      ["💑", "Algo de los dos (mercado, delivery, servicios de la casa)", "Gasto → '¿Para quién era?' = <b>Compartido</b>.", "La app reparte sola y calcula quién le debe a quién."],
+      ["🙋", "Pagaste algo de " + P2 + " (o " + P2 + " algo tuyo)", "Gasto desde tu cuenta → '¿Para quién era?' = <b>" + P2 + "</b>.", "Queda que te lo debe. Cuando te devuelva, en Compartido toca <b>Saldar</b>. Para el otro también es su gasto."],
+      ["👵", "Pagaste algo de tu mamá u otra persona y te lo devuelve (luz, agua, impuesto)", "Gasto → '¿Para quién era?' = <b>Otra persona</b> → escribe <b>Mamá</b>.", "No cuenta como gasto tuyo. Cuando te devuelva, en Inicio toca <b>Me devolvió</b>."],
+      ["🧾", "Una parte es tuya y otra te la cubren (ej. tu seguro, del que tu mamá paga S/ 200)", "Gasto por el total → <b>Otra persona</b> → 'Solo una parte' → 200.", "Solo el resto cuenta como gasto tuyo."],
+      ["💳", "Compra con tarjeta en cuotas sin intereses", "Gasto por el monto TOTAL → en 'Cuotas' el número de cuotas.", "En Tarjetas ves las cuotas que vienen."],
+      ["🏦", "Pagaste la tarjeta", "Transferencia → Pago de tarjeta → del banco a la tarjeta.", "No es gasto: el gasto se registró al comprar."],
+      ["💼", "Cobraste tu sueldo", "Ingreso → Sueldo → tu cuenta sueldo → monto neto.", "Una vez por cada depósito."],
+      ["💱", "Cambiaste dólares a soles (o al revés)", "Transferencia → Cambio de moneda → de la cuenta US$ a la de S/ → cuánto llegó.", "Con eso la app sabe el tipo de cambio real."],
+      ["↔️", "Plata entre tus cuentas, a tu alcancía o a Tyba", "Transferencia → Entre cuentas / Aporte a inversión.", "No es gasto ni ingreso."],
+      ["🤝", "Pagaste la cuota de un préstamo", "Préstamos → el préstamo → <b>Registrar pago de la cuota</b>.", "La app separa sola el interés y el capital."],
+      ["🗓️", "Pagaste algo de un proyecto (ej. la inicial del depa)", "Transferencia → Aporte al departamento → a la cuenta del proyecto.", "En Proyectos se marca ✓ ese pago."],
+      ["📈", "El banco te pagó intereses", "Ingreso → Intereses y dividendos → la cuenta de ahorros.", "El dato exacto del estado de cuenta."],
+      ["❔", "No sabes qué fue", "Gasto u Ingreso → Otros gastos / Otros ingresos.", "Escribe en Notas qué averiguar."],
+      ["⚖️", "El saldo no cuadra con el banco", "Gasto u Ingreso → Ajuste de saldo → la diferencia.", "Solo después de buscar el movimiento que falta."],
     ];
-    return VH.page("Todo se registra con el botón <b>+</b>. Estos son los casos de siempre:",
+    return VH.page("Todo se registra con el botón <b>+</b>. Al registrar, toca el <b>?</b> junto a cada pregunta si no sabes qué poner. Estos son los casos de siempre:",
       UI.section("Cómo usar la app", h("ol", { class: "steps", html: `<li><b>Registra</b> cada gasto, ingreso o transferencia con <b>+</b>: monto, cuenta y categoría. Lo demás es opcional.</li>
 <li><b>Cada semana</b> (5 min) mira <a href="#/control">Control</a>: si dice ✓ Todo cuadra, listo.</li>
 <li><b>Mira</b> Inicio (lo tuyo), <a href="#/compartido">Compartido</a> (quién le debe a quién) y <a href="#/presupuesto">Presupuesto</a> (cuánto queda).</li>

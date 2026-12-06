@@ -46,6 +46,11 @@
       if (m.tipo === "Transferencia" && x.moneda === "USD" && x.monedaDest === "PEN" && n(m.monto) > 0) x.tcOp = n(m.recibido) / n(m.monto);
       x.cuota = m.tipo === "Gasto" && n(m.cuotas) > 1 && n(m.monto) > 0 ? n(m.monto) / n(m.cuotas) : 0;
       x.cuotasPend = x.cuota ? x.cuota * Math.max(0, n(m.cuotas) - Math.max(0, HOYN - x.mesN)) : 0;
+      // Pagado por otra persona que lo devuelve (ej. la luz de mamá): esa parte no es gasto propio, es plata que te deben
+      x.tercero = m.tipo === "Gasto" && !blank(m.tercero) ? Math.min(blank(m.montoTercero) ? n(m.monto) : n(m.montoTercero), n(m.monto)) : 0;
+      x.montoG = m.tipo === "Gasto" ? n(m.monto) - x.tercero : 0;            // parte del gasto que sí es de ustedes
+      x.devol = m.tipo === "Ingreso" && !blank(m.devolucionDe) ? n(m.monto) : 0; // devolución: no es ingreso
+      x.monto = m.tipo === "Gasto" ? x.montoG : m.tipo === "Ingreso" ? n(m.monto) - x.devol : n(m.monto);
       return x;
     });
     M.movs = movs;
@@ -59,7 +64,7 @@
     const PM = {};
     for (let k = mIdx(firstM + "-01"); k <= mIdx(lastM + "-01"); k++) {
       const mes = U.ymFromIdx(k);
-      const inc = (cur, who) => sum(movs.filter((x) => x.m.tipo === "Ingreso" && x.moneda === cur && x.paraEf === who && x.mes === mes), (x) => x.m.monto);
+      const inc = (cur, who) => sum(movs.filter((x) => x.m.tipo === "Ingreso" && x.moneda === cur && x.paraEf === who && x.mes === mes), (x) => x.monto);
       const r = { mes, p1PEN: inc("PEN", P1), p1USD: inc("USD", P1), p2PEN: inc("PEN", P2), p2USD: inc("USD", P2) };
       const cm = cambios.filter((x) => x.mes === mes);
       r.usd = sum(cm, (x) => (x.moneda === "USD" ? x.m.monto : x.recibidoEf));
@@ -95,7 +100,7 @@
       x.regla = ""; x.pct = ""; x.parteP1 = ""; x.parteP2 = "";
       const comp = m.tipo === "Gasto" && x.paraEf === COMP;
       if (comp) {
-        if (!blank(m.montoP1)) { x.regla = "Acordado (monto)"; x.pct = n(m.monto) > 0 ? n(m.montoP1) / n(m.monto) : ""; }
+        if (!blank(m.montoP1)) { x.regla = "Acordado (monto)"; x.pct = x.montoG > 0 ? n(m.montoP1) / x.montoG : ""; }
         else if (!blank(m.pctP1)) { x.regla = "Acordado (%)"; x.pct = n(m.pctP1); }
         else {
           const rr = M.reglaPara(m.fecha || HOY);
@@ -103,13 +108,13 @@
           x.pct = x.regla === "Fijo" ? (blank(rr.pctP1) ? 0.5 : n(rr.pctP1)) : x.regla === "Proporcional al ingreso" ? (PM[x.mes] ? PM[x.mes].pct : 0.5) : 0.5;
         }
       }
-      if (m.tipo === "Gasto" && n(m.monto) !== 0) {
-        if (comp) { const p1 = !blank(m.montoP1) ? n(m.montoP1) : r2(n(m.monto) * n(x.pct)); x.parteP1 = p1; x.parteP2 = n(m.monto) - p1; }
-        else { x.parteP1 = x.paraEf === P1 ? n(m.monto) : 0; x.parteP2 = x.paraEf === P2 ? n(m.monto) : 0; }
+      if (m.tipo === "Gasto" && x.montoG !== 0) {
+        if (comp) { const p1 = !blank(m.montoP1) ? n(m.montoP1) : r2(x.montoG * n(x.pct)); x.parteP1 = p1; x.parteP2 = x.montoG - p1; }
+        else { x.parteP1 = x.paraEf === P1 ? x.montoG : 0; x.parteP2 = x.paraEf === P2 ? x.montoG : 0; }
       }
       // efecto en "quién le debe a quién" (+ = P2 le debe a P1)
       x.efecto = 0; x.monedaPareja = x.moneda;
-      if (m.tipo === "Gasto" && n(m.monto)) x.efecto = x.pagoEf === P1 ? n(x.parteP2) : x.pagoEf === P2 ? -n(x.parteP1) : 0;
+      if (m.tipo === "Gasto" && x.montoG) x.efecto = x.pagoEf === P1 ? n(x.parteP2) : x.pagoEf === P2 ? -n(x.parteP1) : 0;
       if (m.tipo === "Transferencia" && m.categoria === "Liquidación pareja" && n(m.monto)) {
         x.efecto = x.pagoEf === P2 ? -x.recibidoEf : x.pagoEf === P1 ? x.recibidoEf : 0;
         if (x.monedaDest && x.monedaDest !== "?") x.monedaPareja = x.monedaDest;
@@ -139,6 +144,9 @@
       ["Error: la parte en monto es mayor que el monto del gasto", "La parte no puede superar el total."],
       ["Error: el reparto (% o monto) solo va en gastos compartidos", "Borra el % / monto, o marca el gasto como Compartido."],
       ["Aviso: ¿duplicado? (misma fecha, cuenta, categoría y monto)", "Si de verdad fueron varias, escribe OK al inicio de Notas."],
+      ["Error: 'Otra persona me lo devuelve' solo va en gastos", "Cambia el tipo a Gasto o quita a la otra persona."],
+      ["Error: lo que te devuelven es mayor que el gasto", "Corrige cuánto te devuelve la otra persona."],
+      ["Error: 'Es una devolución de…' solo va en ingresos", "Cambia el tipo a Ingreso o quita la devolución."],
     ];
     const C = M.CHECKS.map((c) => c[0]);
     movs.forEach((x) => {
@@ -163,6 +171,9 @@
       else if (!blank(m.pctP1) && !blank(m.montoP1)) r = C[15];
       else if (!blank(m.montoP1) && n(m.monto) > 0 && n(m.montoP1) > n(m.monto)) r = C[16];
       else if ((!blank(m.pctP1) || !blank(m.montoP1)) && (m.tipo !== "Gasto" || x.paraEf !== COMP)) r = C[17];
+      else if (!blank(m.tercero) && m.tipo !== "Gasto") r = C[19];
+      else if (!blank(m.tercero) && !blank(m.montoTercero) && n(m.montoTercero) > n(m.monto) + TOL) r = C[20];
+      else if (!blank(m.devolucionDe) && m.tipo !== "Ingreso") r = C[21];
       else if (!/^ok/i.test(m.notas || "") && dupCount[dupKey(m)] > 1) r = C[18];
       x.revisar = r;
     });
@@ -215,7 +226,7 @@
     M.disponible = (cur, who) => M.saldoWhere((c) => c.moneda === cur && LIQ.includes(c.tipo) && (!who || c.titular === who));
 
     // ---------- 6. Sumas de movimientos
-    M.sumMov = (f, val) => sum(movs.filter(f), val || ((x) => x.m.monto));
+    M.sumMov = (f, val) => sum(movs.filter(f), val || ((x) => x.monto));
     M.ultimaFecha = movs.reduce((a, x) => (x.m.fecha && x.m.fecha > a ? x.m.fecha : a), "");
 
     // ---------- 7. Gastos fijos
@@ -485,6 +496,21 @@
     const cDepa = S.config.pareja.cuentaDepa, cHip = S.config.pareja.cuentaHipoteca;
     M.aportes = (cur, who) => M.sumMov((x) => x.m.tipo === "Transferencia" && x.moneda === cur && x.pagoEf === who && ((cDepa && x.m.destino === cDepa) || (cHip && x.m.destino === cHip)));
 
+    // Lo que deben otras personas (mamá, un amigo…): gastos que pagaron por ellos menos lo que ya devolvieron
+    const T = {};
+    const tAdd = (persona, acreedor, moneda, v, x) => {
+      const k = persona + "|" + acreedor + "|" + moneda;
+      const t = T[k] || (T[k] = { persona, acreedor, moneda, saldo: 0, prestado: 0, devuelto: 0, items: [] });
+      t.saldo += v; if (v > 0) t.prestado += v; else t.devuelto -= v; t.items.push(x);
+    };
+    movs.forEach((x) => {
+      if (x.tercero > 0) tAdd(String(x.m.tercero).trim(), x.pagoEf === "Común" ? COMP : x.pagoEf, x.moneda, x.tercero, x);
+      if (x.devol > 0) tAdd(String(x.m.devolucionDe).trim(), x.paraEf, x.moneda, -x.devol, x);
+    });
+    M.terceros = Object.values(T).map((t) => Object.assign(t, { saldo: r2(t.saldo) })).sort((a, b) => b.saldo - a.saldo);
+    M.tercerosDe = (who) => M.terceros.filter((t) => (!who || t.acreedor === who || t.acreedor === COMP) && Math.abs(t.saldo) > TOL);
+    M.nombresTerceros = [...new Set(movs.filter((x) => x.tercero > 0 || x.devol > 0).map((x) => String(x.m.tercero || x.m.devolucionDe).trim()))].sort();
+
     // ---------- 15. Vista de cada persona
     M.persona = (who, mes) => {
       const r = {};
@@ -581,7 +607,7 @@
     const cnt = (arr, f) => arr.filter(f).length;
     const pmVals = Object.values(PM);
     const c35 = U.addDays(HOY, -35);
-    const gastoTot = (cur) => sum(movs.filter((x) => x.m.tipo === "Gasto" && x.moneda === cur), (x) => x.m.monto);
+    const gastoTot = (cur) => sum(movs.filter((x) => x.m.tipo === "Gasto" && x.moneda === cur), (x) => x.montoG);
     const parteTot = (cur) => sum(movs.filter((x) => x.m.tipo === "Gasto" && x.moneda === cur), (x) => n(x.parteP1) + n(x.parteP2));
     const presBajo = sum(M.quienes, (w) => cnt(M.presupuesto(mesSel, w), (p) => !p.noap && p.pres < p.fijos - TOL));
     M.controles = [

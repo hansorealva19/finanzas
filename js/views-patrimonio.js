@@ -376,4 +376,19 @@
         { label: "Total del mes", cls: "num", html: (r) => money(r.pagoTotal) }, { label: "Saldo final", cls: "num", html: (r) => money(r.fin, null, { dash: false }) }], rows, { cls: "compact", stack: false, rowCls: (r) => (r.doble ? "hl" : "") })));
   };
   V.nuevaHipoteca = nuevaHipoteca;
+
+  // ================================================================== COMPARTIDO: + lo que deben otras personas
+  const compartidoBase = V.compartido;
+  V.compartido = (M) => {
+    const pg = compartidoBase(M);
+    const ts = M.terceros.filter((t) => Math.abs(t.saldo) > 0.004 || t.items.some((x) => x.mes === M.mesSel));
+    pg.append(UI.section("↩ Lo que les deben otras personas",
+      ts.length ? h("div", null, ...ts.map((t) => h("div", { class: "block-in" },
+        h("div", { class: "terc" }, h("div", null, h("div", { class: "t-l" }, t.persona + (t.saldo > 0.004 ? " le debe " + money(t.saldo, t.moneda) + " a " + (t.acreedor === "Compartido" ? "los dos" : t.acreedor) : " · al día ✓")),
+          h("div", { class: "t-s" }, "Lo que pagaron por " + t.persona + ": " + money(t.prestado, t.moneda) + " · ya devolvió: " + money(t.devuelto, t.moneda))),
+          t.saldo > 0.004 ? h("button", { type: "button", class: "btn primary", onclick: () => VH.meDevolvio(M, t) }, "Me devolvió") : null),
+        UI.details("Ver los movimientos (" + t.items.length + ")", VH.movLista(VH.ordenar(t.items), M))))) : UI.empty("Nadie les debe. Cuando pagues algo por otra persona, elige <b>Otra persona</b> en '¿Para quién era?'."),
+      UI.note("Si alguien ya no te va a devolver algo, abre ese gasto y cambia '¿Para quién era?' a tu nombre: pasa a ser gasto tuyo.")));
+    return pg;
+  };
 })();

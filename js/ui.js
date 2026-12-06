@@ -1,7 +1,7 @@
 /* Componentes de interfaz pensados primero para el celular: tarjetas, listas, pestañas, formularios en ventana, gráficas. */
 (function () {
   const { h, esc, money, pct, n } = U;
-  const UI = { charts: [] };
+  const UI = { charts: [], infoAbierta: {} };
 
   UI.badge = (txt, cls) => {
     if (!txt) return "";
@@ -99,8 +99,12 @@
         if (el.dataset) el.dataset.k = f.key;
         const lab = typeof f.label === "function" ? f.label(obj) : f.label;
         const help = typeof f.help === "function" ? f.help(obj) : f.help;
+        const info = typeof f.info === "function" ? f.info(obj) : f.info;
+        const infoBox = info ? h("div", { class: "info-box", html: info, hidden: !UI.infoAbierta[f.key] }) : null;
+        // "?" como span (no botón): dentro de un <label> un botón recibiría también el clic del label
+        const q = info ? h("span", { class: "qmark", role: "button", tabindex: "0", title: "¿Qué es esto?", onclick: (e) => { e.preventDefault(); e.stopPropagation(); infoBox.hidden = !infoBox.hidden; UI.infoAbierta[f.key] = !infoBox.hidden; } }, "?") : null;
         box.append(h("label", { class: "fld " + (f.cls || "") + (f.type === "checkbox" ? " chk" : "") },
-          lab ? h("span", { class: "fl" }, lab) : null, el, help ? h("small", { html: help }) : null));
+          lab || q ? h("span", { class: "fl" }, lab || "", q) : null, infoBox, el, help ? h("small", { html: help }) : null));
       });
       if (act) { const e = box.querySelector(`[data-k="${act}"]`); if (e && e.focus) e.focus(); }
     };

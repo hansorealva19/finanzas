@@ -67,7 +67,7 @@
       ["Cuenta destino", (x) => x.m.destino, "t", 24], ["Monto recibido", (x) => (x.m.tipo === "Transferencia" ? x.recibidoEf : null), "m", 12], ["TC operación", (x) => x.tcOp, "x", 10],
       ["% " + P1 + " (anotado)", (x) => x.m.pctP1, "p", 10], ["Parte " + P1 + " en monto (anotado)", (x) => x.m.montoP1, "m", 12], ["Regla", (x) => x.regla, "t", 16],
       ["Parte " + P1, (x) => x.parteP1, "m", 11], ["Parte " + P2, (x) => x.parteP2, "m", 11], ["Efecto pareja (+ = " + P2 + " debe)", (x) => x.efecto || null, "m", 14],
-      ["Revisar", (x) => x.revisar, "t", 30], ["Notas", (x) => x.m.notas, "t", 40], ["Registrado por", (x) => x.m.registradoPor, "t", 10], ["Mes", (x) => x.mes, "t", 8], ["Grupo", (x) => x.grupo, "t", 16]],
+      ["Te lo devuelve", (x) => x.m.tercero || "", "t", 14], ["Monto que devuelve", (x) => x.tercero || "", "m", 12], ["Devolución de", (x) => x.m.devolucionDe || "", "t", 14], ["Revisar", (x) => x.revisar, "t", 30], ["Notas", (x) => x.m.notas, "t", 40], ["Registrado por", (x) => x.m.registradoPor, "t", 10], ["Mes", (x) => x.mes, "t", 8], ["Grupo", (x) => x.grupo, "t", 16]],
       M.movs.slice().sort((a, b) => (a.m.fecha < b.m.fecha ? -1 : a.m.fecha > b.m.fecha ? 1 : a.i - b.i)));
     // Cuentas
     hoja(wb, "Cuentas", [["Cuenta", (c) => c.nombre, "t", 28], ["Entidad", (c) => c.entidad, "t", 18], ["Tipo", (c) => c.tipo, "t", 16], ["Moneda", (c) => c.moneda, "t", 8], ["Titular", (c) => c.titular, "t", 10],

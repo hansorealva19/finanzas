@@ -123,7 +123,7 @@
         UI.card("Guardado para el depa", UI.mcell(M.depa.guardado, "PEN", { dec: 0 }), M.depa.dif >= 0 ? "✓ Ya tienen lo que falta" : "Les falta juntar " + money(-M.depa.dif, "PEN", { dec: 0 })), "c3"),
         UI.table([{ label: "Aportes al depa", html: (r) => esc(r[0]) }, { label: "Monto", cls: "num", html: (r) => UI.mcell(r[1], "PEN") }, { label: "Participación", cls: "num", html: (r) => (ap.t ? pct(r[2]) : "") }],
           [[M.P1, ap.a1, (ap.a1 + ap.ac / 2) / (ap.t || 1)], [M.P2, ap.a2, (ap.a2 + ap.ac / 2) / (ap.t || 1)], ["Común (desde algo de los dos)", ap.ac, ""]], { foot: [{ html: "<b>Total</b>" }, { cls: "num", html: `<b>${money(ap.t, "PEN")}</b>` }, { html: "" }] }),
-        UI.note("Cuenta las transferencias hacia la cuenta del depa y la de la hipoteca (lo común cuenta 50/50). Es información de apoyo: no reemplaza el título ni los contratos. Detalle en <a href='#/planes'>Plan del depa</a>.")),
+        UI.note("Cuenta las transferencias hacia la cuenta del depa y la de la hipoteca (lo común cuenta 50/50). Es información de apoyo: no reemplaza el título ni los contratos. Detalle en <a href='#/planes'>Proyectos</a>.")),
       UI.section("Regla de reparto", h("p", { html: `Vigente hoy: <b>${esc(hoyR ? hoyR.regla + (hoyR.regla === "Fijo" ? " (" + pct(hoyR.pctP1, 0) + " / " + pct(1 - n(hoyR.pctP1), 0) + ")" : "") : "50/50")}</b>` }),
         UI.crud({ rows: S().reglasReparto, name: "regla", addLabel: "Cambiar de regla desde una fecha",
           newRow: () => ({ desde: U.today(), regla: "50/50", pctP1: null, nota: "" }),
