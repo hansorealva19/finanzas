@@ -112,17 +112,26 @@
     Store.S = normalizar(S); Object.assign(Store.S.config, loc); Store.save();
   };
   // Lote de movimientos (por ejemplo, el que prepara Claude a partir de capturas)
+  // Lote (por ejemplo, el que prepara Claude a partir de capturas): [movimientos] o { movimientos: [...], valorizaciones: [...] }
   Store.importLote = function (text) {
-    let arr = JSON.parse(text);
-    if (!Array.isArray(arr)) arr = arr.movimientos || [];
-    let id = Store.nextId(), k = 0;
+    const data = JSON.parse(text);
+    const arr = Array.isArray(data) ? data : data.movimientos || [];
+    const vals = Array.isArray(data) ? [] : data.valorizaciones || [];
+    let id = Store.nextId(), k = 0, v = 0;
     arr.forEach((m) => {
       Store.S.movimientos.push(Object.assign({ fecha: "", tipo: "", categoria: "", descripcion: "", cuenta: "", monto: null, cuotas: null,
         para: null, pago: null, destino: null, recibido: null, pctP1: null, montoP1: null, notas: "" }, m, { id: id++, porRevisar: true },
         window.Nube && Nube.activa() ? { registradoPor: Nube.persona } : {}));
       k++;
     });
+    vals.forEach((x) => {
+      if (!x || !x.cuenta || !x.fecha || U.blank(x.valor)) return;
+      const ya = Store.S.valorizaciones.find((y) => y.cuenta === x.cuenta && y.fecha === x.fecha);
+      if (ya) Object.assign(ya, x); else Store.S.valorizaciones.push({ fecha: x.fecha, cuenta: x.cuenta, valor: x.valor, nota: x.nota || "" });
+      v++;
+    });
     Store.save();
+    Store.ultimoLote = { movimientos: k, valorizaciones: v };
     return k;
   };
 
