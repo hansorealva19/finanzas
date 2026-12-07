@@ -344,3 +344,13 @@ p.pre { white-space: pre-wrap; margin: 0; }
 .mv-tabs button.on .tab-n { background: #e0e7ff; color: var(--brand); }
 .mv-ayuda { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -4px 0 10px; font-size: 13px; }
 p.mv-ayuda { display: block; }
+
+.mes-pick { display: inline-flex; align-items: center; gap: 2px; background: #f8fafc; border: 1px solid var(--line); border-radius: 999px; padding: 2px; flex-shrink: 0; }
+.mes-arr, .mes-hoy { border: 0; background: transparent; cursor: pointer; font-size: 18px; line-height: 1; padding: 4px 8px; border-radius: 999px; color: #475569; }
+.mes-arr:hover, .mes-hoy:hover, .mes-lbl:hover { background: #e2e8f0; }
+.mes-hoy { font-size: 12px; font-weight: 600; color: var(--brand); }
+.mes-wrap { position: relative; display: inline-flex; }
+.mes-lbl { border: 0; background: transparent; cursor: pointer; font-weight: 600; font-size: 13px; padding: 5px 6px; border-radius: 999px; white-space: nowrap; display: inline-flex; gap: 4px; align-items: center; }
+.mes-cal { font-size: 12px; }
+.mes-inp { position: absolute; left: 0; bottom: 0; width: 100%; height: 0; opacity: 0; border: 0; padding: 0; pointer-events: none; }
+@media (max-width: 560px) { .mes-lbl { font-size: 12px; padding: 4px 2px; } .mes-cal { display: none; } .mes-arr { padding: 4px 5px; } .mes-hoy { padding: 4px 5px; } }
