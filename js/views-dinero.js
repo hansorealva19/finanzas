@@ -290,6 +290,16 @@
       UI.note("Por qué cuadra: el saldo de cada cuenta se calcula desde su saldo inicial + cada movimiento. Al compararlo con el saldo real del banco en una fecha, cualquier movimiento que falte, sobre o esté mal escrito aparece como diferencia.")));
   };
 
+  // Cuotas de préstamos: salen de su cronograma (no se registran como gasto fijo)
+  function prestamosFijos(M) {
+    const ps = S().prestamos.map((p) => M.prestamoPorId(p.id)).filter((o) => o && o.proxima);
+    if (!ps.length) return null;
+    return UI.section("Cuotas de préstamos",
+      ...ps.map((o) => h("a", { class: "pf-row", href: "#/prestamos?id=" + encodeURIComponent(o.p.id) },
+        h("div", null, h("b", null, o.p.nombre), h("div", { class: "muted", html: esc(`Cuota ${o.proxima.k} de ${o.rows.length} · próxima ${fdate(o.proxima.fecha)} · interés ${money(o.proxima.int, "PEN")} + capital ${money(o.proxima.cap, "PEN")}`) })),
+        h("div", { class: "pf-v", html: "<b>" + money(o.proxima.cuota, "PEN", { dash: false }) + "</b>" }))),
+      UI.note("Vienen del cronograma de cada préstamo: el interés baja cada mes y el capital sube. Se pagan desde <a href='#/prestamos'>Préstamos</a> (botón Pagar cuota)."));
+  }
   // ------------------------------------------------------------------ GASTOS FIJOS
   V.fijos = (M) => {
     const ver = App.ui.fijVer || "__todos";
@@ -305,12 +315,13 @@
       { key: "medio", type: "select", label: "Medio de pago", options: () => VH.cuentasOpts() }, { key: "cubren", type: "money", label: "Te cubren (opcional)", help: "Lo que paga otro (ej. la empresa en el seguro)." },
       { key: "notas", type: "textarea", label: "Notas" }];
     const lista = UI.crud({ rows: S().gastosFijos, name: "gasto fijo", addLabel: "Agregar gasto fijo", fields: campos,
-      filter: (g) => (ver === "__todos" || g.para === ver) && (verHist || ["Sí", "Futuro"].includes(M.fijoDe(g).estado)),
+      filter: (g) => (ver === "__todos" || g.para === ver) && (verHist || M.fijoDe(g).estado === "Sí" || (M.fijoDe(g).estado === "Futuro" && (n(g.monto) > 0 || !S().gastosFijos.some((x) => x !== g && x.concepto === g.concepto && n(x.monto) > 0 && x.desde < g.desde)))),
       sort: (a, b) => ({ Compartido: 0, [M.P1]: 1, [M.P2]: 2 }[a.para] ?? 3) - ({ Compartido: 0, [M.P1]: 1, [M.P2]: 2 }[b.para] ?? 3),
       newRow: () => ({ concepto: "", desde: U.today(), monto: null, cubren: 0, moneda: "PEN", frecuencia: "Mensual", dia: 1, categoria: null, medio: null, para: ver === "__todos" ? App.yo() : ver, tipo: "Gasto", notas: "" }),
       onSave: (d) => (!d.concepto || !d.desde ? "Completa el concepto y la fecha." : ""),
       title: (g) => esc(g.concepto) + " " + VH.chip(g.para), sub: (g) => { const o = M.fijoDe(g); return [g.frecuencia + (n(g.dia) ? " · día " + g.dia : ""), g.categoria, g.medio, o.proximo ? "próximo " + fdate(o.proximo) : "", n(g.cubren) ? "te cubren " + money(g.cubren, g.moneda) : ""].filter(Boolean).map(esc).join(" · "); },
-      right: (g) => money(g.monto, g.moneda, { dash: false }) + (g.frecuencia === "Anual" ? `<small> /año</small>` : ""), badge: (g) => { const e = M.fijoDe(g).estado; return e === "Sí" ? "" : e === "Futuro" && !n(g.monto) ? UI.badge("Termina el " + fdate(g.desde), "b-mute") : e === "Futuro" ? UI.badge("Desde " + fdate(g.desde), "b-info") : UI.badge(e); },
+      right: (g) => money(g.monto, g.moneda, { dash: false }) + (g.frecuencia === "Anual" ? `<small> /año</small>` : ""), badge: (g) => { const e = M.fijoDe(g).estado; const fin = e === "Sí" ? S().gastosFijos.filter((x) => x.concepto === g.concepto && x.desde > g.desde).sort((a, b) => (a.desde < b.desde ? -1 : 1))[0] : null;
+        if (fin) return UI.badge((n(fin.monto) ? "Cambia a " + money(fin.monto, fin.moneda) + " el " : "Hasta el ") + fdate(n(fin.monto) ? fin.desde : U.addDays(fin.desde, -1)), "b-mute"); return e === "Sí" ? "" : e === "Futuro" && !n(g.monto) ? UI.badge("Termina el " + fdate(g.desde), "b-mute") : e === "Futuro" ? UI.badge("Desde " + fdate(g.desde), "b-info") : UI.badge(e); },
       rowCls: (g) => (["Histórico", "Terminado"].includes(M.fijoDe(g).estado) ? "dim" : ""),
       extra: [{ label: "Cambió el monto", show: (g) => M.fijoDe(g).estado === "Sí" || M.fijoDe(g).estado === "Futuro", onclick: (g) => { setTimeout(() => lista.editar(Object.assign(Store.clone(g), { desde: U.today(), notas: "" }), true), 50); } },
         { label: "Ya no se paga", show: (g) => M.fijoDe(g).estado === "Sí", onclick: (g) => { Store.change((s) => s.gastosFijos.push(Object.assign(Store.clone(g), { desde: U.today(), monto: 0, notas: "Terminado: ya no se paga." }))); UI.toast("Marcado como terminado (queda en el historial)"); } }],
@@ -319,6 +330,6 @@
       UI.cards(res.map((r) => UI.card(r.w === "Compartido" ? "Compartido" : r.w, UI.mcell(r.pen, "PEN", { dash: false }) + (r.usd ? ` <small>+ ${money(r.usd, "USD")}</small>` : ""),
         (Math.abs(r.neto - r.pen) > 0.005 ? "Costo real " + money(r.neto, "PEN") : "") + (r.aho ? (Math.abs(r.neto - r.pen) > 0.005 ? " · " : "") + "Ahorro " + money(r.aho, "PEN") : ""))).join("") +
         UI.card("Total al mes", UI.mcell(sum(res, (r) => r.pen), "PEN", { dash: false }) + ` <small>+ ${money(sum(res, (r) => r.usd), "USD")}</small>`, "Ahorro fijo " + money(sum(res, (r) => r.aho), "PEN", { dash: false })), "c4"),
-      tabs, h("label", { class: "chk-line" }, h("input", { type: "checkbox", checked: verHist, onchange: (e) => { App.ui.fijHist = e.target.checked; App.render(); } }), " Ver también el historial y los terminados"), lista);
+      prestamosFijos(M), tabs, h("label", { class: "chk-line" }, h("input", { type: "checkbox", checked: verHist, onchange: (e) => { App.ui.fijHist = e.target.checked; App.render(); } }), " Ver también el historial y los terminados"), lista);
   };
 })();
