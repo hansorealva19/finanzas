@@ -127,6 +127,43 @@
     if (M.nErrores) kids.push(h("a", { href: "#/control", class: "banner err" }, "✗ Hay " + M.nErrores + " control(es) por corregir: toca para ver qué."));
     return VH.page(ver === yo ? `Hola, <b>${esc(yo)}</b> 👋 Esto es lo tuyo en <b>${fmonth(mes)}</b>.` : `Lo de <b>${esc(ver)}</b> en <b>${fmonth(mes)}</b>.`, ...kids);
   };
+  // Aportes − retiros de cuentas de ahorro/inversión de una persona en el mes
+  VH.TIPOS_AHORRO = ["Ahorro / DPF", "Inversión"];
+  VH.ahorroMes = (M, who, mes) => {
+    const r = { PEN: 0, USD: 0 }, tipo = (k) => VH.ctaDe(k).tipo, tit = (k) => VH.ctaDe(k).titular;
+    M.movs.forEach((x) => {
+      if (x.m.tipo !== "Transferencia" || x.mes !== mes) return;
+      const aO = VH.TIPOS_AHORRO.includes(tipo(x.m.cuenta)), aD = VH.TIPOS_AHORRO.includes(tipo(x.m.destino));
+      if (aD && !aO && tit(x.m.destino) === who) { const cur = x.monedaDest || x.moneda; r[cur] = (r[cur] || 0) + (x.monedaDest && x.monedaDest !== x.moneda && n(x.m.recibido) ? n(x.m.recibido) : n(x.m.monto)); }
+      if (aO && !aD && tit(x.m.cuenta) === who) r[x.moneda] = (r[x.moneda] || 0) - n(x.m.monto);
+    });
+    return r;
+  };
+  // Dinero de una persona hoy, cuenta por cuenta
+  VH.dineroHoy = (M, who) => {
+    const cs = S().cuentas.filter((c) => c.titular === who && !c.cerrada);
+    const grupos = [
+      ["🏦", "En bancos", (c) => ["Banco", "Billetera", "Efectivo"].includes(c.tipo), "Plata para el día a día"],
+      ["📈", "Ahorro e inversiones", (c) => VH.TIPOS_AHORRO.includes(c.tipo), "Alcancías, CTS, depósitos, fondos"],
+      ["💳", "Deudas de tarjetas", (c) => c.tipo === "Tarjeta de crédito", "Lo que debes hoy en cada tarjeta"],
+    ];
+    const tot = { PEN: 0, USD: 0 };
+    const lineaDe = (nom) => { const t = (M.tarjetas || []).find((o) => o.t && o.t.cuenta === nom); return t && t.disponible !== "" && t.disponible != null ? t.disponible : null; };
+    const cols = grupos.map(([ic, tit, f, ayuda]) => {
+      const lista = cs.filter(f).map((c) => ({ c, v: M.saldo(c.nombre) })).filter((o) => Math.abs(o.v) > 0.004);
+      const sub = { PEN: 0, USD: 0 }; lista.forEach((o) => { sub[o.c.moneda] = (sub[o.c.moneda] || 0) + o.v; tot[o.c.moneda] = (tot[o.c.moneda] || 0) + o.v; });
+      const filas = lista.map((o) => { const lin = o.c.tipo === "Tarjeta de crédito" ? lineaDe(o.c.nombre) : null;
+        return h("div", { class: "dh-fila" }, h("span", { class: "dh-n" }, o.c.nombre.replace(" (" + who + ")", ""), lin != null ? h("small", null, "Línea disponible " + money(lin, o.c.moneda, { dec: 0 })) : null),
+          h("span", { class: "dh-v", html: UI.mcell(o.v, o.c.moneda) })); });
+      return h("div", { class: "dh-col" }, h("div", { class: "dh-h" }, h("b", null, ic + " " + tit), h("small", null, ayuda)),
+        ...(filas.length ? filas : [h("div", { class: "muted dh-vacio" }, "Nada por ahora")]),
+        h("div", { class: "dh-sub" }, h("span", null, "Subtotal"), h("span", { html: [UI.mcell(sub.PEN, "PEN"), Math.abs(sub.USD) > 0.004 ? UI.mcell(sub.USD, "USD") : ""].filter(Boolean).join("<br>") })));
+    });
+    const total = h("div", { class: "dh-total" },
+      h("div", null, h("b", null, "Total (lo que tienes − lo que debes)"), h("small", null, tot.PEN < 0 ? "Negativo: por ahora debes más en tarjetas de lo que tienes. Se cubre cuando entra el sueldo." : "Lo que te quedaría si pagaras hoy todas tus tarjetas.")),
+      h("div", { class: "dh-tv", html: UI.mcell(tot.PEN, "PEN") + (Math.abs(tot.USD) > 0.004 ? "<br>" + UI.mcell(tot.USD, "USD") : "") }));
+    return UI.section(`Tu dinero hoy <a class="lnk" href="#/cuentas">Ver cuentas ›</a>`, h("div", { class: "dh-grid" }, ...cols), total);
+  };
   // Texto bajo "Ingresos − gastos": explica por qué sale negativo a inicios de mes
   function ahorroNota(M, who, mes, r) {
     const sueldo = M.movs.some((x) => x.m.tipo === "Ingreso" && x.m.categoria === "Sueldo" && x.paraEf === who && x.mes === mes);
@@ -147,9 +184,16 @@
       h("div", { class: "hero-v" }, money(gasto, "PEN", { dash: false })),
       presTotal ? h("div", { html: UI.bar(gasto / presTotal, "de " + money(presTotal, "PEN", { dec: 0 }) + " de presupuesto") }) : null,
       h("div", { class: "hero-s", html: presTotal ? (presTotal - gasto >= 0 ? `Te quedan <b>${money(presTotal - gasto, "PEN", { dash: false })}</b>` : `Te pasaste <b class="neg">${money(gasto - presTotal, "PEN")}</b>`) + " (tu presupuesto + la mitad del compartido)" : "" })));
-    out.push(UI.cards(UI.card("Ingresos S/", UI.mcell(p.PEN.ing, "PEN", { dec: 0 })) + UI.card(mes === U.ym(M.HOY) ? "Ingresos − gastos (hasta hoy)" : "Ingresos − gastos S/", UI.mcell(p.PEN.aho, "PEN", { dec: 0 }), ahorroNota(M, who, mes, p.PEN)) +
-      UI.card("Dinero disponible S/", UI.mcell(p.PEN.disp, "PEN", { dec: 0 }), p.PEN.disp < 0 ? "Debe más en tarjetas de lo que tiene en bancos e inversiones" : "Bancos + inversiones − tarjetas") +
-      (p.USD.ing || p.USD.gas || p.USD.disp ? UI.card("Dólares", UI.mcell(p.USD.disp, "USD", { dec: 0 }), "Ingresos " + money(p.USD.ing, "USD", { dec: 0 }) + " · gastos " + money(p.USD.gas, "USD", { dec: 0 }), "usd") : ""), "c4"));
+    // --- Este mes: cada concepto por separado
+    const ah = VH.ahorroMes(M, who, mes);
+    const usdTxt = (v) => (Math.abs(v) > 0.004 ? " + " + money(v, "USD", { dash: false }) : "");
+    out.push(UI.cards(
+      UI.card("Ingresos", UI.mcell(p.PEN.ing, "PEN", { dec: 0 }), (p.USD.ing ? "y " + money(p.USD.ing, "USD", { dec: 0 }) + " · " : "") + "Sueldo, CTS, devoluciones de la pareja…") +
+      UI.card("Gastos", `<span class="neg">${money(p.PEN.gas, "PEN", { dec: 0, dash: false })}</span>`, (p.USD.gas ? "y " + money(p.USD.gas, "USD", { dec: 0 }) + " · " : "") + "Lo tuyo + tu parte de lo compartido") +
+      UI.card("Ahorro e inversión", UI.mcell(ah.PEN, "PEN", { dec: 0 }), (Math.abs(ah.USD) > 0.004 ? "y " + money(ah.USD, "USD", { dec: 0 }) + " · " : "") + (ah.PEN < 0 || ah.USD < 0 ? "Sacaste más de lo que guardaste" : "Lo que moviste a ahorro e inversiones")) +
+      UI.card(mes === U.ym(M.HOY) ? "Ingresos − gastos (hasta hoy)" : "Ingresos − gastos", UI.mcell(p.PEN.aho, "PEN", { dec: 0 }), ahorroNota(M, who, mes, p.PEN)), "c4"));
+    // --- Tu dinero hoy: bancos, ahorro, deudas y total
+    out.push(VH.dineroHoy(M, who));
     out.push(VH.deudaHero(M, who, true));
     // presupuesto por categoría (lo personal)
     const filas = p.cats.filter((k) => !k.c.noPresupuesto && (k.pres > 0 || k.per > 0)).sort((a, b) => (b.pres ? b.per / b.pres : b.per ? 9 : 0) - (a.pres ? a.per / a.pres : a.per ? 9 : 0));
