@@ -131,12 +131,12 @@
   // Aportes − retiros de cuentas de ahorro/inversión de una persona en el mes
   VH.TIPOS_AHORRO = ["Ahorro / DPF", "Inversión"];
   VH.ahorroMes = (M, who, mes) => {
-    const r = { PEN: 0, USD: 0 }, tipo = (k) => VH.ctaDe(k).tipo, tit = (k) => VH.ctaDe(k).titular;
+    const r = { PEN: 0, USD: 0, ap: { PEN: 0, USD: 0 }, ret: { PEN: 0, USD: 0 } }, tipo = (k) => VH.ctaDe(k).tipo, tit = (k) => VH.ctaDe(k).titular;
     M.movs.forEach((x) => {
       if (x.m.tipo !== "Transferencia" || x.mes !== mes) return;
       const aO = VH.TIPOS_AHORRO.includes(tipo(x.m.cuenta)), aD = VH.TIPOS_AHORRO.includes(tipo(x.m.destino));
-      if (aD && !aO && tit(x.m.destino) === who) { const cur = x.monedaDest || x.moneda; r[cur] = (r[cur] || 0) + (x.monedaDest && x.monedaDest !== x.moneda && n(x.m.recibido) ? n(x.m.recibido) : n(x.m.monto)); }
-      if (aO && !aD && tit(x.m.cuenta) === who) r[x.moneda] = (r[x.moneda] || 0) - n(x.m.monto);
+      if (aD && !aO && tit(x.m.destino) === who) { const cur = x.monedaDest || x.moneda, v = x.monedaDest && x.monedaDest !== x.moneda && n(x.m.recibido) ? n(x.m.recibido) : n(x.m.monto); r.ap[cur] += v; r[cur] += v; }
+      if (aO && !aD && tit(x.m.cuenta) === who) { r.ret[x.moneda] += n(x.m.monto); r[x.moneda] -= n(x.m.monto); }
     });
     return r;
   };
@@ -169,7 +169,7 @@
   function ahorroNota(M, who, mes, r) {
     const sueldo = M.movs.some((x) => x.m.tipo === "Ingreso" && x.m.categoria === "Sueldo" && x.paraEf === who && x.mes === mes);
     if (r.aho < 0 && !sueldo && mes >= U.ym(M.HOY)) return "Aún no entra el sueldo de este mes: por eso sale negativo";
-    if (r.ing > 0 && r.aho >= 0) return "Ahorraste el " + pct(r.aho / r.ing, 0) + " de lo que entró";
+    if (r.ing > 0 && r.aho >= 0) return "Te quedó el " + pct(r.aho / r.ing, 0) + " de lo que entró";
     if (r.aho < 0) return "Gastó más de lo que entró este mes";
     return "";
   }
@@ -191,7 +191,11 @@
     out.push(UI.cards(
       UI.card("Ingresos", UI.mcell(p.PEN.ing, "PEN", { dec: 0 }), (p.USD.ing ? "y " + money(p.USD.ing, "USD", { dec: 0 }) + " · " : "") + "Sueldo, CTS, devoluciones de la pareja…") +
       UI.card("Gastos", `<span class="neg">${money(p.PEN.gas, "PEN", { dec: 0, dash: false })}</span>`, (p.USD.gas ? "y " + money(p.USD.gas, "USD", { dec: 0 }) + " · " : "") + "Lo tuyo + tu parte de lo compartido") +
-      UI.card("Ahorro e inversión", UI.mcell(ah.PEN, "PEN", { dec: 0 }), (Math.abs(ah.USD) > 0.004 ? "y " + money(ah.USD, "USD", { dec: 0 }) + " · " : "") + (ah.PEN < 0 || ah.USD < 0 ? "Sacaste más de lo que guardaste" : "Lo que moviste a ahorro e inversiones")) +
+      UI.card("Guardado en ahorro e inversión", UI.mcell(ah.ap.PEN, "PEN", { dec: 0 }), [
+        ah.ap.USD > 0.004 ? "y " + money(ah.ap.USD, "USD", { dec: 0 }) : "",
+        ah.ret.PEN > 0.004 || ah.ret.USD > 0.004 ? "Sacaste " + [ah.ret.PEN > 0.004 ? money(ah.ret.PEN, "PEN", { dec: 0 }) : "", ah.ret.USD > 0.004 ? money(ah.ret.USD, "USD", { dec: 0 }) : ""].filter(Boolean).join(" + ") + " (ej. para pagar algo)" : "",
+        ah.ret.PEN > 0.004 || ah.ret.USD > 0.004 ? "Neto: " + money(ah.PEN, "PEN", { dec: 0 }) + (Math.abs(ah.USD) > 0.004 ? " y " + money(ah.USD, "USD", { dec: 0 }) : "") : "Lo que pasaste a alcancías, Mibanco, Tyba, CTS…",
+      ].filter(Boolean).join(" · ")) +
       UI.card(mes === U.ym(M.HOY) ? "Ingresos − gastos (hasta hoy)" : "Ingresos − gastos", UI.mcell(p.PEN.aho, "PEN", { dec: 0 }), ahorroNota(M, who, mes, p.PEN)), "c4"));
     // --- Tu dinero hoy: bancos, ahorro, deudas y total
     out.push(VH.dineroHoy(M, who));
