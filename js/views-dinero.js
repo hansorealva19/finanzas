@@ -238,20 +238,33 @@
   // ------------------------------------------------------------------ RESUMEN DE LOS DOS
   V.resumen = (M) => {
     const mes = M.mesSel;
-    const fila = (cur, cls) => { const i = M.ingresosMes(cur, mes), g = M.gastosMes(cur, mes);
-      return UI.card("Ingresos", UI.mcell(i, cur, { dec: 0 }), "", cls) + UI.card("Gastos", UI.mcell(g, cur, { dec: 0 }), "", cls) + UI.card("Ingresos − gastos", UI.mcell(i - g, cur, { dec: 0, dash: false }), i && i - g >= 0 ? "Les sobró el " + pct((i - g) / i, 0) + " de lo que entró" : i - g < 0 ? "Gastaron más de lo que entró (o aún no entra el sueldo)" : "", cls) + UI.card("Dinero disponible", UI.mcell(M.disponible(cur), cur, { dec: 0 }), "", cls); };
+    // Todo en soles: los dólares se convierten al TC real de sus cambios del mes (o el último registrado)
+    const tcDe = (mm) => { const pm = M.PM[mm]; if (pm && pm.tc !== "" && pm.tc) return pm.tc; const ks = Object.keys(M.PM).filter((k) => k <= mm && M.PM[k].tc).sort(); return ks.length ? M.PM[ks[ks.length - 1]].tc : 3.45; };
+    const enSoles = (mm) => { const tc = tcDe(mm), iP = M.ingresosMes("PEN", mm), iU = M.ingresosMes("USD", mm), gP = M.gastosMes("PEN", mm), gU = M.gastosMes("USD", mm);
+      return { mm, tc, iP, iU, gP, gU, ing: iP + iU * tc, gas: gP + gU * tc }; };
+    const hoyM = U.ym(M.HOY);
+    const fila = () => { const r = enSoles(mes), dif = r.ing - r.gas, curso = mes === hoyM;
+      const det = (p, u) => money(p, "PEN", { dec: 0 }) + (Math.abs(u) > 0.5 ? " + " + money(u, "USD", { dec: 0 }) : "");
+      return UI.card("Ingresos (en soles)", UI.mcell(r.ing, "PEN", { dec: 0 }), det(r.iP, r.iU)) + UI.card("Gastos (en soles)", `<span class="neg">${money(r.gas, "PEN", { dec: 0, dash: false })}</span>`, det(r.gP, r.gU)) +
+        UI.card(curso ? "Ingresos − gastos (hasta hoy)" : "Ingresos − gastos", UI.mcell(dif, "PEN", { dec: 0, dash: false }),
+          dif >= 0 ? (r.ing ? "Les quedó el " + pct(dif / r.ing, 0) + " de lo que entró" : "") : curso ? "Mes en curso: aún faltan entrar sueldos" : "Gastaron más de lo que entró ese mes") +
+        UI.card("Dinero disponible", UI.mcell(M.disponible("PEN"), "PEN", { dec: 0 }), "y " + money(M.disponible("USD"), "USD", { dec: 0 }) + " · bancos + inversiones − tarjetas"); };
     const gr = M.gruposMes(mes);
     const presDisp = sum(gr, (g) => g.pres - g.gas);
-    let meses12 = Array.from({ length: 12 }, (_, i) => U.addMonths(mes, i - 11)).map((mm) => ({ mm, iP: M.ingresosMes("PEN", mm), gP: M.gastosMes("PEN", mm), iU: M.ingresosMes("USD", mm), gU: M.gastosMes("USD", mm) }));
-    while (meses12.length > 3 && !(meses12[0].iP || meses12[0].gP || meses12[0].iU || meses12[0].gU)) meses12 = meses12.slice(1);
+    // Desde el primer mes con ingresos registrados (antes no había datos completos)
+    const primerIng = M.movs.filter((x) => x.m.tipo === "Ingreso" && x.mes).reduce((a, x) => (!a || x.mes < a ? x.mes : a), "");
+    let meses12 = Array.from({ length: 12 }, (_, i) => U.addMonths(mes, i - 11)).filter((mm) => !primerIng || mm >= primerIng).map(enSoles);
+    if (!meses12.length) meses12 = [enSoles(mes)];
     const top = M.topCats(mes, 8), totG = M.gastosMes("PEN", mes);
     const chGrupo = UI.chart({ tooltip: { trigger: "axis", valueFormatter: (v) => "S/ " + U.num(v, 0) }, legend: { bottom: 0 }, grid: { left: 8, right: 16, top: 8, bottom: 36, containLabel: true },
       xAxis: { type: "value", axisLabel: { formatter: (v) => U.num(v, 0) } }, yAxis: { type: "category", data: gr.map((g) => g.g).reverse() },
       series: [{ name: "Presupuesto", type: "bar", data: gr.map((g) => g.pres).reverse(), itemStyle: { color: "#cbd5e1" }, barGap: "-100%" }, { name: "Gastado", type: "bar", data: gr.map((g) => U.r2(g.gas)).reverse(), barWidth: "55%" }] }, 340);
-    const ch12 = UI.chart({ tooltip: { trigger: "axis", valueFormatter: (v) => "S/ " + U.num(v, 0) }, legend: { bottom: 0 }, grid: { left: 8, right: 8, top: 10, bottom: 36, containLabel: true },
-      xAxis: { type: "category", data: meses12.map((x) => fmonthShort(x.mm)) }, yAxis: { type: "value", axisLabel: { formatter: (v) => U.num(v / 1000, 0) + "k" } },
-      series: [{ name: "Ingresos", type: "bar", data: meses12.map((x) => U.r2(x.iP)), itemStyle: { color: "#10b981" } }, { name: "Gastos", type: "bar", data: meses12.map((x) => U.r2(x.gP)), itemStyle: { color: "#f97316" } },
-        { name: "Ingresos − gastos", type: "line", data: meses12.map((x) => U.r2(x.iP - x.gP)), itemStyle: { color: "#2563eb" } }] }, 300);
+    const etq = (mm) => fmonthShort(mm) + (mm === hoyM ? " (en curso)" : "");
+    const ch12 = UI.chart({ tooltip: { trigger: "axis", formatter: (ps) => { const r = meses12[ps[0].dataIndex], d = r.ing - r.gas;
+        return `<b>${esc(etq(r.mm))}</b><br>Ingresos: S/ ${U.num(r.ing, 0)}<br>Gastos: S/ ${U.num(r.gas, 0)}<br>${d >= 0 ? "Les quedó" : "Gastaron de más"}: S/ ${U.num(Math.abs(d), 0)}` + (r.iU || r.gU ? `<br><small>Dólares al TC ${r.tc.toFixed(3)}</small>` : ""); } },
+      legend: { bottom: 0 }, grid: { left: 8, right: 8, top: 10, bottom: 36, containLabel: true },
+      xAxis: { type: "category", data: meses12.map((x) => etq(x.mm)) }, yAxis: { type: "value", axisLabel: { formatter: (v) => U.num(v / 1000, 0) + "k" } },
+      series: [{ name: "Ingresos", type: "bar", data: meses12.map((x) => U.r2(x.ing)), itemStyle: { color: "#10b981" } }, { name: "Gastos", type: "bar", data: meses12.map((x) => U.r2(x.gas)), itemStyle: { color: "#f97316" } }] }, 300);
     const chTop = UI.chart({ tooltip: { trigger: "axis", valueFormatter: (v) => "S/ " + U.num(v, 0) }, grid: { left: 8, right: 60, top: 8, bottom: 8, containLabel: true }, xAxis: { type: "value", show: false },
       yAxis: { type: "category", data: top.map((r) => r.c).reverse(), axisTick: { show: false } }, series: [{ type: "bar", data: top.map((r) => U.r2(r.v)).reverse(), itemStyle: { color: "#f59e0b" }, label: { show: true, position: "right", formatter: (p) => U.num(p.value, 0) } }] }, 300);
     const pres = S().categorias.gasto.filter((c) => c.nombre !== Calc.PAREJA_G);
@@ -264,22 +277,22 @@
       calendar: { range: mes, cellSize: ["auto", 26], top: 24, bottom: 50, left: 34, right: 16, dayLabel: { firstDay: 1, nameMap: ["D", "L", "M", "M", "J", "V", "S"] }, monthLabel: { show: false }, yearLabel: { show: false } },
       series: [{ type: "heatmap", coordinateSystem: "calendar", data: Object.entries(diario).map(([d, v]) => [d, U.r2(v)]) }] }, 260);
     const pm = M.PM[mes] || {};
-    return VH.page(`${esc(M.P1)} y ${esc(M.P2)} juntos en <b>${fmonth(mes)}</b>. Soles y dólares por separado. Lo que se pasan entre ustedes (Pareja sin detalle) no cuenta: entre los dos se anula.`,
-      UI.cards(fila("PEN", ""), "c4"), UI.cards(fila("USD", "usd"), "c4"),
-      UI.cards(UI.card("Presupuesto disponible", UI.mcell(presDisp, "PEN", { dec: 0, dash: false })) + UI.card("Fondo de emergencia", M.fondo.mesesCubiertos.toFixed(1) + " meses") +
+    return VH.page(`${esc(M.P1)} y ${esc(M.P2)} juntos en <b>${fmonth(mes)}</b>. Todo en soles (los dólares al tipo de cambio del mes). Lo que se pasan entre ustedes (Pareja sin detalle) no cuenta: entre los dos se anula.`,
+      UI.cards(fila(), "c4"),
+      UI.cards(UI.card("Presupuesto disponible", UI.mcell(presDisp, "PEN", { dec: 0, dash: false })) + UI.card("Fondo de emergencia", M.fondo.tienePEN || M.fondo.tieneUSD ? M.fondo.mesesCubiertos.toFixed(1) + " meses" : "—", M.fondo.tienePEN || M.fondo.tieneUSD ? "de gastos esenciales cubiertos" : "Aún no marcan cuentas como fondo de emergencia") +
         UI.card("Deuda S/", UI.mcell(M.deudaTotal("PEN"), "PEN", { dec: 0 })) + UI.card("Deuda US$", UI.mcell(M.deudaTotal("USD"), "USD", { dec: 0 }), "", "usd"), "c4"),
       h("div", { class: "lines", html: `<p><b>Gastos fijos vigentes:</b> ${money(M.fijosTot("PEN", "Gasto"), "PEN")} + ${money(M.fijosTot("USD", "Gasto"), "USD")} al mes · Ahorro fijo: ${money(M.fijosTot("PEN", "Ahorro"), "PEN", { dash: false })}</p>
         <p><b>Cambios de moneda del mes:</b> ${pm.usd ? money(pm.usd, "USD") + " ↔ " + money(pm.pen, "PEN") + " (TC real " + pm.tc.toFixed(3) + "). No son ingreso ni gasto." : "ninguno."}</p>` }),
       h("div", { class: "grid" }, UI.section("Gastado vs presupuesto por grupo (S/)", chGrupo), UI.section("¿En qué se fue la plata? Top 8 (S/)", chTop, UI.note(top.map((r) => esc(r.c) + " " + pct(r.v / (totG || 1), 0)).join(" · ")))),
-      h("div", { class: "grid" }, UI.section("Ingresos vs gastos por mes (S/)", ch12), UI.section("Todo el gasto del mes (toca para entrar)", chTree)),
+      h("div", { class: "grid" }, UI.section("Ingresos vs gastos por mes (todo en soles)", ch12, UI.note("Los dólares se pasan a soles con el tipo de cambio de sus cambios de ese mes. El mes en curso está incompleto: los sueldos entran a fin de mes.")), UI.section("Todo el gasto del mes (toca para entrar)", chTree)),
       h("div", { class: "grid" }, UI.section("Gasto diario del mes (S/)", chCal),
         UI.section("Saldos por tipo de cuenta", UI.table([{ label: "Tipo", html: (t) => esc(t) }, { label: "Soles", cls: "num", html: (t) => UI.mcell(M.saldoWhere((c) => c.tipo === t && c.moneda === "PEN"), "PEN") },
           { label: "Dólares", cls: "num", html: (t) => UI.mcell(M.saldoWhere((c) => c.tipo === t && c.moneda === "USD"), "USD") }], Calc.LIQ.concat(["Préstamo", "Otro"]),
           { foot: [{ html: "<b>Disponible</b>" }, { cls: "num", html: `<b>${money(M.disponible("PEN"), "PEN")}</b>` }, { cls: "num", html: `<b>${money(M.disponible("USD"), "USD")}</b>` }] }),
           UI.note("Disponible = bancos, ahorros, inversiones y billeteras menos tarjetas. Préstamos y otros van aparte. Pagado de la inicial del depa (no es dinero): " + money(M.depa.inmueble, "PEN") + "."))),
-      UI.details("Últimos 12 meses (tabla)", UI.table([{ label: "Mes", html: (r) => fmonthShort(r.mm) },
-        { label: "Ingresos S/", cls: "num", html: (r) => UI.mcell(r.iP, "PEN") }, { label: "Gastos S/", cls: "num", html: (r) => UI.mcell(r.gP, "PEN") }, { label: "Ingresos − gastos S/", cls: "num", html: (r) => UI.mcell(r.iP - r.gP, "PEN") },
-        { label: "Ingresos US$", cls: "num", html: (r) => UI.mcell(r.iU, "USD") }, { label: "Gastos US$", cls: "num", html: (r) => UI.mcell(r.gU, "USD") }], meses12.slice().reverse())));
+      UI.details("Mes a mes (tabla)", UI.table([{ label: "Mes", html: (r) => esc(etq(r.mm)) },
+        { label: "Ingresos S/", cls: "num", html: (r) => UI.mcell(r.iP, "PEN") }, { label: "Ingresos US$", cls: "num", html: (r) => UI.mcell(r.iU, "USD") }, { label: "Gastos S/", cls: "num", html: (r) => UI.mcell(r.gP, "PEN") }, { label: "Gastos US$", cls: "num", html: (r) => UI.mcell(r.gU, "USD") },
+        { label: "Ingresos − gastos (en soles)", cls: "num", html: (r) => UI.mcell(r.ing - r.gas, "PEN") }], meses12.slice().reverse())));
   };
 
   // ------------------------------------------------------------------ CONTROL

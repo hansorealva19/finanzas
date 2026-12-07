@@ -268,16 +268,20 @@
     const c = App.query().get("c");
     if (c) return inversion(M, c);
     const inv = S().inversiones, cr = valCrud(M);
-    const series = {}; S().valorizaciones.forEach((v) => { if (v.cuenta) (series[v.cuenta] = series[v.cuenta] || []).push([v.fecha, v.valor]); });
-    const chart = Object.keys(series).length ? UI.chart({ tooltip: { trigger: "axis" }, legend: { bottom: 0, type: "scroll" }, grid: { left: 8, right: 16, top: 10, bottom: 40, containLabel: true }, xAxis: { type: "time" }, yAxis: { type: "value", scale: true },
-      series: Object.entries(series).map(([k, d]) => ({ name: k, type: "line", symbolSize: 8, data: d.sort() })) }, 260) : UI.note("Aún no hay valores anotados.");
+    // Rentabilidad (%) de cada inversión en cada fecha anotada: comparable aunque sean montos o monedas distintas
+    const series = {}; S().valorizaciones.forEach((v) => { if (!v.cuenta) return; const ap = aportesAl(M, v.cuenta, v.fecha); if (!(ap > 0)) return;
+      (series[v.cuenta] = series[v.cuenta] || []).push([v.fecha, U.r2(((n(v.valor) - ap) / ap) * 100)]); });
+    const chart = Object.keys(series).length ? h("div", null, UI.chart({ tooltip: { trigger: "axis", valueFormatter: (v) => U.num(v, 2) + "%" }, legend: { bottom: 0, type: "scroll" }, grid: { left: 8, right: 16, top: 10, bottom: 40, containLabel: true }, xAxis: { type: "time", axisLabel: { formatter: (v) => fdate(U.isoOf(new Date(v))).slice(0, 5) } },
+      yAxis: { type: "value", scale: true, axisLabel: { formatter: (v) => v + "%" } },
+      series: Object.entries(series).map(([k, d]) => ({ name: k, type: "line", symbolSize: 8, data: d.sort((a, b) => (a[0] < b[0] ? -1 : 1)) })) }, 260),
+      UI.note("Ganancia sobre lo aportado (%) cada vez que anotaste el valor. Así se comparan aunque una sea en soles y otra en dólares. El monto de cada una está en su detalle.")) : UI.note("Aún no hay valores anotados.");
     return VH.page("Toca una inversión para ver todo su historial. <b>Valorización</b> (fondos como Tyba): anotas el valor de la app cada vez que lo revisas; se guardan todos. <b>Intereses cobrados</b> (ahorros, DPF): registras el interés que pagó el banco.",
       M.inversiones.length ? h("div", { class: "items" }, ...M.inversiones.map((o) => h("div", { class: "item-w" },
         card("#/inversiones?c=" + encodeURIComponent(o.name), "📈 " + esc(o.name), `${esc(o.metodo || "")} · aportes ${UI.mcell(o.aportes, o.moneda, { dash: false })} · ganancia ${UI.mcell(o.ganancia, o.moneda, { dash: false })} (${pct(o.rent, 2)})` + (M.valsBy[o.name] ? " · " + M.valsBy[o.name].length + (M.valsBy[o.name].length === 1 ? " valor anotado" : " valores anotados") : ""),
           UI.mcell(o.valor, o.moneda, { dash: false })),
         h("button", { class: "icon danger", title: "Quitar de esta lista", onclick: () => { if (confirm("¿Quitar " + o.name + " de Inversiones? (La cuenta y sus valores anotados no se borran.)")) Store.change((s) => s.inversiones.splice(s.inversiones.indexOf(o.name), 1)); } }, "✕")))) : UI.empty("Aún no hay inversiones."),
       h("label", { class: "fld inline" }, h("span", { class: "fl" }, "Agregar cuenta a esta lista: "), UI.input({ type: "select", options: () => VH.cuentasNombres().filter((x) => !inv.includes(x)) }, null, (v) => { if (v) Store.change((s) => s.inversiones.push(v)); })),
-      h("div", { class: "grid" }, UI.section("Todos los valores anotados", cr, btn("+ Anotar valor", () => cr.editar(cr.newRowFn(), true), "add")), UI.section("Evolución del valor", chart)));
+      h("div", { class: "grid" }, UI.section("Todos los valores anotados", cr, btn("+ Anotar valor", () => cr.editar(cr.newRowFn(), true), "add")), UI.section("Ganancia sobre lo aportado (%)", chart)));
   };
   function inversion(M, name) {
     const o = M.inversiones.find((x) => x.name === name);
@@ -288,7 +292,7 @@
     const hist = vs.map((v) => { const ap = aportesAl(M, name, v.fecha), gan = n(v.valor) - ap;
       const r = { v, ap, gan, rent: ap > 0 ? gan / ap : "", per: prev ? gan - prev.gan : "", dias: prev ? U.diffDays(v.fecha, prev.v.fecha) : "" }; prev = r; return r; });
     const ints = VH.ordenar(M.movs.filter((x) => x.m.tipo === "Ingreso" && x.m.cuenta === name));
-    const graf = hist.length ? UI.chart({ tooltip: { trigger: "axis" }, legend: { bottom: 0 }, grid: { left: 8, right: 16, top: 10, bottom: 40, containLabel: true }, xAxis: { type: "time" }, yAxis: { type: "value", scale: true },
+    const graf = hist.length ? UI.chart({ tooltip: { trigger: "axis" }, legend: { bottom: 0 }, grid: { left: 8, right: 16, top: 10, bottom: 40, containLabel: true }, xAxis: { type: "time", axisLabel: { formatter: (v) => fdate(U.isoOf(new Date(v))).slice(0, 5) } }, yAxis: { type: "value", scale: true },
       series: [{ name: "Valor", type: "line", symbolSize: 8, data: hist.map((r) => [r.v.fecha, n(r.v.valor)]) }, { name: "Aportes netos", type: "line", step: "end", symbol: "none", lineStyle: { type: "dashed" }, data: hist.map((r) => [r.v.fecha, U.r2(r.ap)]) }] }, 240) : null;
     return VH.page(null, back("#/inversiones", "Inversiones"), h("h2", { class: "ptitle" }, "📈 " + name),
       UI.cards(UI.card("Valor hoy", UI.mcell(o.valor, cur, { dash: false })) + UI.card("Aportes netos", UI.mcell(o.aportes, cur, { dash: false })) +
@@ -367,7 +371,7 @@
       h("div", { class: "grid" }, UI.section("Datos del crédito", datos), h("div", null, UI.section("Cuotas dobles y pagos a capital", dobles), UI.section("Pagos a capital puntuales", prep))),
       comp,
       UI.section("Saldo e intereses", UI.chart({ tooltip: { trigger: "axis" }, legend: { bottom: 0 }, grid: { left: 8, right: 8, top: 10, bottom: 40, containLabel: true }, xAxis: { type: "category", data: B.rows.map((r) => r.k) },
-        yAxis: [{ type: "value", axisLabel: { formatter: (v) => U.num(v / 1000, 0) + "k" } }, { type: "value" }],
+        yAxis: [{ type: "value", name: "Saldo", axisLabel: { formatter: (v) => U.num(v / 1000, 0) + "k" } }, { type: "value", name: "Cuota" }],
         series: [{ name: "Saldo", type: "line", showSymbol: false, areaStyle: { opacity: 0.15 }, data: rows.map((r) => r.fin) }].concat(hayExtras ? [{ name: "Saldo sin extras", type: "line", showSymbol: false, lineStyle: { type: "dashed" }, data: B.rows.map((r) => r.fin) }] : [])
           .concat([{ name: "Interés", type: "bar", stack: "c", yAxisIndex: 1, data: rows.map((r) => r.int) }, { name: "Amortización", type: "bar", stack: "c", yAxisIndex: 1, data: rows.map((r) => r.amort + r.doble + r.prep) }]) }, 280)),
       UI.details("Cronograma completo (" + rows.length + " cuotas)", UI.table([{ label: "N°", html: (r) => String(r.k) }, { label: "Fecha", html: (r) => fdate(r.fecha) }, { label: "Saldo inicial", cls: "num", html: (r) => money(r.saldo) },
