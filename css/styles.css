@@ -354,3 +354,17 @@ p.mv-ayuda { display: block; }
 .mes-cal { font-size: 12px; }
 .mes-inp { position: absolute; left: 0; bottom: 0; width: 100%; height: 0; opacity: 0; border: 0; padding: 0; pointer-events: none; }
 @media (max-width: 560px) { .mes-lbl { font-size: 12px; padding: 4px 2px; } .mes-cal { display: none; } .mes-arr { padding: 4px 5px; } .mes-hoy { padding: 4px 5px; } }
+
+.dh-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+@media (max-width: 860px) { .dh-grid { grid-template-columns: 1fr; } }
+.dh-col { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: #fff; display: flex; flex-direction: column; gap: 4px; }
+.dh-h { display: flex; flex-direction: column; margin-bottom: 4px; }
+.dh-h small, .dh-n small, .dh-total small { color: #64748b; font-size: 11.5px; font-weight: 400; }
+.dh-fila { display: flex; justify-content: space-between; gap: 8px; font-size: 13.5px; padding: 3px 0; border-bottom: 1px dashed #e2e8f0; }
+.dh-n { display: flex; flex-direction: column; }
+.dh-v { white-space: nowrap; font-weight: 600; }
+.dh-sub { display: flex; justify-content: space-between; margin-top: auto; padding-top: 6px; font-weight: 700; font-size: 13.5px; text-align: right; }
+.dh-vacio { font-size: 13px; padding: 4px 0; }
+.dh-total { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: #f1f5f9; }
+.dh-total > div:first-child { display: flex; flex-direction: column; }
+.dh-tv { font-size: 20px; font-weight: 800; text-align: right; white-space: nowrap; }
