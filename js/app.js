@@ -38,12 +38,19 @@
       h("button", { class: "bb-add", "aria-label": "Registrar", onclick: () => Views.nuevoMovimiento(M) }, "+"),
       it("presupuesto", "🎯", "Presupuesto"), it("mas", "☰", "Más", M.nErrores ? h("i", { class: "dot" }) : null));
   }
+  // Selector de mes tipo calendario: ‹ mes › y al tocar el mes se abre el calendario del sistema (cualquier mes/año)
   App.mesSelect = function (M, cls) {
     const S = Store.S;
-    const first = M.movs.reduce((a, x) => (x.mes && x.mes < a ? x.mes : a), S.config.mesSel);
-    const meses = []; for (let k = U.mIdx(U.addMonths(U.ym(U.today()), 2) + "-01"); k >= U.mIdx(U.addMonths(first, -2) + "-01"); k--) meses.push(U.ymFromIdx(k));
-    return h("select", { class: "mes " + (cls || ""), "aria-label": "Mes", onchange: (e) => Store.change((s) => (s.config.mesSel = e.target.value)) },
-      ...meses.map((m) => h("option", { value: m, selected: m === (S.config.mesSel || U.ym(U.today())) }, fmonth(m))));
+    const cur = S.config.mesSel || U.ym(U.today());
+    const ir = (m) => { if (m && /^\d{4}-\d{2}$/.test(m)) Store.change((s) => (s.config.mesSel = m)); };
+    const inp = h("input", { type: "month", class: "mes-inp", value: cur, "aria-label": "Elegir mes", onchange: (e) => ir(e.target.value) });
+    const lbl = h("button", { type: "button", class: "mes-lbl", title: "Elegir otro mes", onclick: () => { try { inp.showPicker(); } catch (e) { inp.focus(); inp.click(); } } }, fmonth(cur), h("span", { class: "mes-cal" }, "📅"));
+    const hoy = U.ym(U.today());
+    return h("div", { class: "mes-pick " + (cls || "") },
+      h("button", { type: "button", class: "mes-arr", "aria-label": "Mes anterior", onclick: () => ir(U.addMonths(cur, -1)) }, "‹"),
+      h("span", { class: "mes-wrap" }, lbl, inp),
+      h("button", { type: "button", class: "mes-arr", "aria-label": "Mes siguiente", onclick: () => ir(U.addMonths(cur, 1)) }, "›"),
+      cur !== hoy ? h("button", { type: "button", class: "mes-hoy", title: "Volver al mes actual", onclick: () => ir(hoy) }, "Hoy") : null);
   };
   function topbar(M, r) {
     document.title = "Finanzas · " + M.P1 + " y " + M.P2;

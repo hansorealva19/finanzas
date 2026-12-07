@@ -127,6 +127,14 @@
     if (M.nErrores) kids.push(h("a", { href: "#/control", class: "banner err" }, "✗ Hay " + M.nErrores + " control(es) por corregir: toca para ver qué."));
     return VH.page(ver === yo ? `Hola, <b>${esc(yo)}</b> 👋 Esto es lo tuyo en <b>${fmonth(mes)}</b>.` : `Lo de <b>${esc(ver)}</b> en <b>${fmonth(mes)}</b>.`, ...kids);
   };
+  // Texto bajo "Ingresos − gastos": explica por qué sale negativo a inicios de mes
+  function ahorroNota(M, who, mes, r) {
+    const sueldo = M.movs.some((x) => x.m.tipo === "Ingreso" && x.m.categoria === "Sueldo" && x.paraEf === who && x.mes === mes);
+    if (r.aho < 0 && !sueldo && mes >= U.ym(M.HOY)) return "Aún no entra el sueldo de este mes: por eso sale negativo";
+    if (r.ing > 0 && r.aho >= 0) return "Ahorraste el " + pct(r.aho / r.ing, 0) + " de lo que entró";
+    if (r.aho < 0) return "Gastó más de lo que entró este mes";
+    return "";
+  }
   function inicioPersona(M, who, yo, mes) {
     const p = M.persona(who, mes);
     const pr = M.presTot(M.presupuesto(mes, who));
@@ -139,8 +147,8 @@
       h("div", { class: "hero-v" }, money(gasto, "PEN", { dash: false })),
       presTotal ? h("div", { html: UI.bar(gasto / presTotal, "de " + money(presTotal, "PEN", { dec: 0 }) + " de presupuesto") }) : null,
       h("div", { class: "hero-s", html: presTotal ? (presTotal - gasto >= 0 ? `Te quedan <b>${money(presTotal - gasto, "PEN", { dash: false })}</b>` : `Te pasaste <b class="neg">${money(gasto - presTotal, "PEN")}</b>`) + " (tu presupuesto + la mitad del compartido)" : "" })));
-    out.push(UI.cards(UI.card("Ingresos S/", UI.mcell(p.PEN.ing, "PEN", { dec: 0 })) + UI.card("Ahorro S/", UI.mcell(p.PEN.aho, "PEN", { dec: 0 }), p.PEN.ing ? "Tasa " + pct(p.PEN.aho / p.PEN.ing, 0) : "") +
-      UI.card("Dinero disponible S/", UI.mcell(p.PEN.disp, "PEN", { dec: 0 }), "Bancos + inversiones − tarjetas") +
+    out.push(UI.cards(UI.card("Ingresos S/", UI.mcell(p.PEN.ing, "PEN", { dec: 0 })) + UI.card(mes === U.ym(M.HOY) ? "Ingresos − gastos (hasta hoy)" : "Ingresos − gastos S/", UI.mcell(p.PEN.aho, "PEN", { dec: 0 }), ahorroNota(M, who, mes, p.PEN)) +
+      UI.card("Dinero disponible S/", UI.mcell(p.PEN.disp, "PEN", { dec: 0 }), p.PEN.disp < 0 ? "Debe más en tarjetas de lo que tiene en bancos e inversiones" : "Bancos + inversiones − tarjetas") +
       (p.USD.ing || p.USD.gas || p.USD.disp ? UI.card("Dólares", UI.mcell(p.USD.disp, "USD", { dec: 0 }), "Ingresos " + money(p.USD.ing, "USD", { dec: 0 }) + " · gastos " + money(p.USD.gas, "USD", { dec: 0 }), "usd") : ""), "c4"));
     out.push(VH.deudaHero(M, who, true));
     // presupuesto por categoría (lo personal)
