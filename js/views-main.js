@@ -13,10 +13,11 @@
   VH.colorDe = (w) => (w === VH.P().p1 ? "q1" : w === VH.P().p2 ? "q2" : "qc");
   VH.chip = (w, txt) => (w ? `<span class="qchip ${VH.colorDe(w === "Ambos" || w === "Común" ? "Compartido" : w)}">${esc(txt || w)}</span>` : "");
   VH.cuentasOpts = (filtro) => {
-    const g = (tit, label) => ({ group: label, items: S().cuentas.filter((c) => c.nombre && c.titular === tit && (!filtro || filtro(c))).map((c) => [c.nombre, c.nombre + " · " + c.moneda]) });
-    return [g(VH.P().p1, "De " + VH.P().p1), g(VH.P().p2, "De " + VH.P().p2), g("Ambos", "De los dos")].filter((x) => x.items.length);
+    const g = (tit, label) => ({ group: label, items: S().cuentas.filter((c) => c.nombre && !c.archivada && c.titular === tit && (!filtro || filtro(c))).map((c) => [c.nombre, c.nombre + " · " + c.moneda]) });
+    const arch = { group: "Archivadas (ya no se usan)", items: S().cuentas.filter((c) => c.nombre && c.archivada && (!filtro || filtro(c))).map((c) => [c.nombre, c.nombre + " · " + c.moneda]) };
+    return [g(VH.P().p1, "De " + VH.P().p1), g(VH.P().p2, "De " + VH.P().p2), g("Ambos", "De los dos"), arch].filter((x) => x.items.length);
   };
-  VH.cuentasNombres = () => S().cuentas.filter((c) => c.nombre).map((c) => c.nombre);
+  VH.cuentasNombres = () => [...S().cuentas.filter((c) => c.nombre && !c.archivada), ...S().cuentas.filter((c) => c.nombre && c.archivada)].map((c) => c.nombre);
   VH.catOpts = (tipo) => {
     const C = S().categorias;
     if (tipo === "Gasto") return C.grupos.map((g) => ({ group: g, items: C.gasto.filter((c) => c.grupo === g).map((c) => c.nombre) })).filter((x) => x.items.length);
@@ -162,7 +163,7 @@
     const total = h("div", { class: "dh-total" },
       h("div", null, h("b", null, "Total (lo que tienes − lo que debes)"), h("small", null, tot.PEN < 0 ? "Negativo: por ahora debes más en tarjetas de lo que tienes. Se cubre cuando entra el sueldo." : "Lo que te quedaría si pagaras hoy todas tus tarjetas.")),
       h("div", { class: "dh-tv", html: UI.mcell(tot.PEN, "PEN") + (Math.abs(tot.USD) > 0.004 ? "<br>" + UI.mcell(tot.USD, "USD") : "") }));
-    return UI.section(`Tu dinero hoy <a class="lnk" href="#/cuentas">Ver cuentas ›</a>`, h("div", { class: "dh-grid" }, ...cols), total);
+    return UI.section(`Tu dinero hoy <a class="lnk" href="#/saldos">Ver cuentas ›</a>`, h("div", { class: "dh-grid" }, ...cols), total);
   };
   // Texto bajo "Ingresos − gastos": explica por qué sale negativo a inicios de mes
   function ahorroNota(M, who, mes, r) {
@@ -222,6 +223,19 @@
       h("div", { html: UI.bar(p, pres ? (pres - gas >= 0 ? "quedan " + money(pres - gas, "PEN", { dec: 0 }) : "+" + money(gas - pres, "PEN", { dec: 0 })) : "sin presupuesto") }));
   }
   VH.presFila = presFila;
+  // Lo que es de los dos: el depa, sus deudas y sus cuentas en común
+  VH.loDeLosDos = (M) => {
+    const cs = S().cuentas.filter((c) => c.titular === "Ambos" && !c.archivada);
+    const filas = cs.map((c) => ({ c, v: M.saldo(c.nombre) })).filter((o) => Math.abs(o.v) > 0.004);
+    const ps = S().prestamos.map((p) => M.prestamoPorId(p.id)).filter((o) => o && o.p.deQuien === "Compartido" && o.proxima);
+    const tit = (c) => c.tipo === "Inmueble" ? "Pagado a la inmobiliaria (es parte del depa, no plata disponible)" : c.tipo === "Préstamo" ? "Lo que deben" : c.tipo;
+    return UI.section("Lo de los dos: depa y deudas",
+      ...filas.map((o) => h("div", { class: "dh-fila" }, h("span", { class: "dh-n" }, o.c.nombre, h("small", null, tit(o.c))), h("span", { class: "dh-v", html: UI.mcell(o.v, o.c.moneda) }))),
+      ...ps.map((o) => h("a", { class: "pf-row", href: "#/prestamos?id=" + encodeURIComponent(o.p.id), style: "margin-top:8px" },
+        h("div", null, h("b", null, "Próxima cuota: " + o.p.nombre), h("div", { class: "muted", html: esc(`${fdate(o.proxima.fecha)} · cuota ${o.proxima.k} de ${o.rows.length} · interés ${money(o.proxima.int, "PEN")} + capital ${money(o.proxima.cap, "PEN")}`) })),
+        h("div", { class: "pf-v", html: "<b>" + money(o.proxima.cuota, "PEN", { dash: false }) + "</b>" }))),
+      filas.length || ps.length ? null : UI.empty("No tienen cuentas ni deudas en común."));
+  };
   function inicioCompartido(M, mes) {
     const c = M.comp(mes), pr = M.presupuesto(mes, "Compartido"), t = M.presTot(pr);
     const out = [VH.deudaHero(M, App.yo())];
@@ -231,6 +245,7 @@
       UI.card("De cuenta común", UI.mcell(c.pagC, "PEN", { dec: 0 })), "c4"));
     const filas = pr.filter((r) => !r.noap && (r.pres > 0 || r.gas > 0));
     out.push(UI.section(`Presupuesto compartido <a class="lnk" href="#/presupuesto?b=Compartido">Editar ›</a>`, filas.length ? h("div", { class: "plist" }, ...filas.map((r) => presFila(r.c.nombre, r.gas, r.pres))) : UI.empty("Sin presupuesto compartido.")));
+    out.push(VH.loDeLosDos(M));
     out.push(UI.section(`Libreta: lo último que cambió lo que se deben <a class="lnk" href="#/compartido">Ver todo ›</a>`, V.libretaLista(M, 5)));
     return out;
   }

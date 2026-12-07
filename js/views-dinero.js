@@ -149,14 +149,18 @@
 
   // ------------------------------------------------------------------ CUENTAS Y SALDOS
   function cuentasDe(M, who) {
-    const cs = S().cuentas.filter((c) => c.nombre && c.titular === who && M.A[c.nombre]);
+    const todas = S().cuentas.filter((c) => c.nombre && c.titular === who && M.A[c.nombre]);
+    const arch = todas.filter((c) => c.archivada), verArch = !!(App.ui.verArch || {})[who];
+    const cs = todas.filter((c) => !c.archivada || verArch);
+    const toggle = arch.length ? h("button", { type: "button", class: "fchip", onclick: () => { App.ui.verArch = Object.assign({}, App.ui.verArch, { [who]: !verArch }); App.render(); } },
+      verArch ? "Ocultar cuentas archivadas" : `Ver ${arch.length} cuenta${arch.length > 1 ? "s" : ""} archivada${arch.length > 1 ? "s" : ""} (ya no se usan)`) : null;
     return h("div", null, h("div", { class: "items" }, ...cs.map((c) => {
       const o = M.A[c.nombre], cero = Math.abs(o.saldo) < 0.005;
       const est = o.ultVal ? UI.badge("Valor de la app " + fdate(o.ultVal), "b-info") : o.cuadre ? UI.badge(o.cuadre + (c.fechaSaldoBanco ? " al " + fdate(c.fechaSaldoBanco).slice(0, 5) : "")) : o.sinComprobar ? UI.badge("Sin comprobar") : "";
       return h("button", { type: "button", class: "item" + (cero ? " dim" : ""), onclick: () => V.cuentaDetalle(M, c) },
-        h("div", { class: "it-main" }, h("div", { class: "it-t" }, c.nombre), h("div", { class: "it-s" }, [c.tipo, c.uso].filter(Boolean).join(" · "))),
+        h("div", { class: "it-main" }, h("div", { class: "it-t" }, c.nombre), h("div", { class: "it-s" }, [c.archivada ? "Archivada" : "", c.tipo, c.uso].filter(Boolean).join(" · "))),
         h("div", { class: "it-r" }, h("div", { class: "it-v", html: UI.mcell(o.saldo, c.moneda, { dash: false }) }), h("div", { html: est })));
-    })), cs.length ? null : UI.empty("Sin cuentas."));
+    })), cs.length ? null : UI.empty("Sin cuentas."), toggle);
   }
   V.cuentasDe = cuentasDe;
   const camposCuenta = (M) => [
@@ -165,7 +169,9 @@
     { key: "titular", type: "seg", label: "Titular", options: () => [[M.P1, M.P1], [M.P2, M.P2], ["Ambos", "Los dos"]] },
     { key: "uso", type: "select", label: "Uso", options: () => S().usos, help: "Solo informativo. Para que una cuenta cuente como ahorro de un proyecto, márcala en Proyectos → Editar proyecto." },
     { key: "saldoInicial", type: "money", label: "Saldo inicial", help: "Tarjetas y préstamos en negativo." }, { key: "fechaSaldoInicial", type: "date", label: "Saldo inicial al", help: "Registra solo los movimientos DESPUÉS de esta fecha." },
-    { key: "fondoEmergencia", type: "checkbox", label: "Es parte del fondo de emergencia" }, { key: "notas", type: "textarea", label: "Notas" }];
+    { key: "fondoEmergencia", type: "checkbox", label: "Es parte del fondo de emergencia" },
+    { key: "archivada", type: "checkbox", label: "Archivada (ya no se usa)", help: "Se oculta de las listas y de los formularios. Su historial se mantiene. Úsalo para cuentas cerradas o deudas ya pagadas." },
+    { key: "notas", type: "textarea", label: "Notas" }];
   const renombrarCuenta = (oldN, newN) => {
     if (!oldN || oldN === newN) return;
     const s = S();
@@ -233,7 +239,7 @@
   V.resumen = (M) => {
     const mes = M.mesSel;
     const fila = (cur, cls) => { const i = M.ingresosMes(cur, mes), g = M.gastosMes(cur, mes);
-      return UI.card("Ingresos", UI.mcell(i, cur, { dec: 0 }), "", cls) + UI.card("Gastos", UI.mcell(g, cur, { dec: 0 }), "", cls) + UI.card("Ahorro", UI.mcell(i - g, cur, { dec: 0, dash: false }), i ? "Tasa " + pct((i - g) / i, 0) : "", cls) + UI.card("Dinero disponible", UI.mcell(M.disponible(cur), cur, { dec: 0 }), "", cls); };
+      return UI.card("Ingresos", UI.mcell(i, cur, { dec: 0 }), "", cls) + UI.card("Gastos", UI.mcell(g, cur, { dec: 0 }), "", cls) + UI.card("Ingresos − gastos", UI.mcell(i - g, cur, { dec: 0, dash: false }), i && i - g >= 0 ? "Les sobró el " + pct((i - g) / i, 0) + " de lo que entró" : i - g < 0 ? "Gastaron más de lo que entró (o aún no entra el sueldo)" : "", cls) + UI.card("Dinero disponible", UI.mcell(M.disponible(cur), cur, { dec: 0 }), "", cls); };
     const gr = M.gruposMes(mes);
     const presDisp = sum(gr, (g) => g.pres - g.gas);
     let meses12 = Array.from({ length: 12 }, (_, i) => U.addMonths(mes, i - 11)).map((mm) => ({ mm, iP: M.ingresosMes("PEN", mm), gP: M.gastosMes("PEN", mm), iU: M.ingresosMes("USD", mm), gU: M.gastosMes("USD", mm) }));
@@ -245,7 +251,7 @@
     const ch12 = UI.chart({ tooltip: { trigger: "axis", valueFormatter: (v) => "S/ " + U.num(v, 0) }, legend: { bottom: 0 }, grid: { left: 8, right: 8, top: 10, bottom: 36, containLabel: true },
       xAxis: { type: "category", data: meses12.map((x) => fmonthShort(x.mm)) }, yAxis: { type: "value", axisLabel: { formatter: (v) => U.num(v / 1000, 0) + "k" } },
       series: [{ name: "Ingresos", type: "bar", data: meses12.map((x) => U.r2(x.iP)), itemStyle: { color: "#10b981" } }, { name: "Gastos", type: "bar", data: meses12.map((x) => U.r2(x.gP)), itemStyle: { color: "#f97316" } },
-        { name: "Ahorro", type: "line", data: meses12.map((x) => U.r2(x.iP - x.gP)), itemStyle: { color: "#2563eb" } }] }, 300);
+        { name: "Ingresos − gastos", type: "line", data: meses12.map((x) => U.r2(x.iP - x.gP)), itemStyle: { color: "#2563eb" } }] }, 300);
     const chTop = UI.chart({ tooltip: { trigger: "axis", valueFormatter: (v) => "S/ " + U.num(v, 0) }, grid: { left: 8, right: 60, top: 8, bottom: 8, containLabel: true }, xAxis: { type: "value", show: false },
       yAxis: { type: "category", data: top.map((r) => r.c).reverse(), axisTick: { show: false } }, series: [{ type: "bar", data: top.map((r) => U.r2(r.v)).reverse(), itemStyle: { color: "#f59e0b" }, label: { show: true, position: "right", formatter: (p) => U.num(p.value, 0) } }] }, 300);
     const pres = S().categorias.gasto.filter((c) => c.nombre !== Calc.PAREJA_G);
@@ -272,7 +278,7 @@
           { foot: [{ html: "<b>Disponible</b>" }, { cls: "num", html: `<b>${money(M.disponible("PEN"), "PEN")}</b>` }, { cls: "num", html: `<b>${money(M.disponible("USD"), "USD")}</b>` }] }),
           UI.note("Disponible = bancos, ahorros, inversiones y billeteras menos tarjetas. Préstamos y otros van aparte. Pagado de la inicial del depa (no es dinero): " + money(M.depa.inmueble, "PEN") + "."))),
       UI.details("Últimos 12 meses (tabla)", UI.table([{ label: "Mes", html: (r) => fmonthShort(r.mm) },
-        { label: "Ingresos S/", cls: "num", html: (r) => UI.mcell(r.iP, "PEN") }, { label: "Gastos S/", cls: "num", html: (r) => UI.mcell(r.gP, "PEN") }, { label: "Ahorro S/", cls: "num", html: (r) => UI.mcell(r.iP - r.gP, "PEN") },
+        { label: "Ingresos S/", cls: "num", html: (r) => UI.mcell(r.iP, "PEN") }, { label: "Gastos S/", cls: "num", html: (r) => UI.mcell(r.gP, "PEN") }, { label: "Ingresos − gastos S/", cls: "num", html: (r) => UI.mcell(r.iP - r.gP, "PEN") },
         { label: "Ingresos US$", cls: "num", html: (r) => UI.mcell(r.iU, "USD") }, { label: "Gastos US$", cls: "num", html: (r) => UI.mcell(r.gU, "USD") }], meses12.slice().reverse())));
   };
 

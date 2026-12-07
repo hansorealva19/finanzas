@@ -11,6 +11,7 @@
   ];
   App.TITULOS = Object.fromEntries(App.NAV.flatMap(([, it]) => it.map(([id, ic, l]) => [id, [ic, l]])));
   App.TITULOS.mas = ["☰", "Más"];
+  App.TITULOS.cuentas = App.TITULOS.saldos;
   App.route = () => (location.hash.replace(/^#\/?/, "") || "inicio").split("?")[0];
   App.query = () => new URLSearchParams((location.hash.split("?")[1] || ""));
   App.go = (r) => { location.hash = "#/" + r; };
