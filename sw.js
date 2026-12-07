@@ -1,6 +1,6 @@
 /* Copia de la app para abrirla sin internet. Siempre intenta primero la versión nueva (red);
    si no hay conexión, usa la copia guardada. No guarda datos financieros: esos van en el navegador y en Supabase. */
-const CACHE = "finanzas-hf-v5";
+const CACHE = "finanzas-hf-v6";
 self.addEventListener("install", (e) => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", (e) => {
