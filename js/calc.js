@@ -348,7 +348,30 @@
     M.planes.forEach((o) => {
       if (!o.p.nombre) return;
       const ca = (o.p.cuentasAhorro || []).filter((k) => acc[k] && acc[k].moneda === o.moneda);
-      o.guardado = sum(ca, (k) => M.saldo(k));
+      o.guardadoTotal = sum(ca, (k) => M.saldo(k));
+      // ----- Aportes de cada uno a las cuentas de ahorro del proyecto (desde aporteDesde)
+      const p = o.p, desde = p.aporteDesde || "", enCa = (k) => ca.includes(k);
+      const aps = movs.filter((x) => x.m.tipo === "Transferencia" && enCa(x.m.destino) && !enCa(x.m.cuenta) && (!desde || x.mes >= desde));
+      o.aportes = aps.map((x) => {
+        const quien = x.m.aportePor || (acc[x.m.cuenta] || {}).titular || P1;
+        const total = n(x.recibidoEf), apart = Math.min(n(x.m.aporteApartado), total);
+        return { x, mes: x.mes, quien, tipo: x.m.aporteTipo === "extra" ? "extra" : "mensual", monto: r2(total - apart), apartado: apart };
+      });
+      // Lo apartado (ej. la cuota del préstamo de mamá) que está dentro de esas cuentas, menos lo que ya se pagó desde ellas
+      const PRESTAMO_CATS = ["Pago a capital (préstamo)", "Intereses y seguros de préstamos"];
+      const pagosAp = movs.filter((x) => enCa(x.m.cuenta) && PRESTAMO_CATS.includes(x.m.categoria) && !(x.m.tipo === "Transferencia" && enCa(x.m.destino)) && (!desde || x.mes >= desde));
+      o.apartadoPagado = sum(pagosAp, (x) => x.monto);
+      o.apartadoEn = Math.max(r2(sum(o.aportes, (a) => a.apartado) - o.apartadoPagado), 0);
+      o.guardado = r2(o.guardadoTotal - o.apartadoEn);
+      o.mesAportes = (mes) => {
+        const r = {};
+        [P1, P2].forEach((w) => {
+          const mine = o.aportes.filter((a) => a.quien === w && a.mes === mes);
+          r[w] = { mensual: sum(mine.filter((a) => a.tipo === "mensual"), (a) => a.monto), extra: sum(mine.filter((a) => a.tipo === "extra"), (a) => a.monto), apartado: sum(mine, (a) => a.apartado),
+            totalExtra: sum(o.aportes.filter((a) => a.quien === w && a.tipo === "extra"), (a) => a.monto), totalMensual: sum(o.aportes.filter((a) => a.quien === w && a.tipo === "mensual"), (a) => a.monto) };
+        });
+        return r;
+      };
       o.difGuardado = o.guardado - n(o.falta);
       o.pagosOrden = M.planPagos.filter((y) => y.x.plan === o.p.nombre).sort((a, b) => (a.x.fecha < b.x.fecha ? -1 : 1));
     });
