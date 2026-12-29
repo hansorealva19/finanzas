@@ -31,6 +31,10 @@
       { key: "cuentaDestino", type: "select", label: "Cuenta donde se acumula lo pagado", options: ctas, help: "Ej.: una cuenta tipo Inmueble. Cada pago real es una Transferencia hacia esta cuenta. Si no existe, créala en <a href='#/saldos'>Cuentas</a>." },
       { key: "objetivo", type: "money", label: "Monto total a pagar" },
       multiCuentas("cuentasAhorro", "Cuentas donde guardan para este proyecto", "Su saldo se compara con lo que falta pagar.", (c) => !NOLIQ.includes(c.tipo)),
+      { key: "aporteMensual", type: "money", label: "Ahorro mensual entre los dos", help: "Ej.: 4300 → a cada uno le toca la mitad. Vacío = no llevar la cuenta por mes." },
+      { key: "aporteDesde", type: "month", label: "Llevar la cuenta desde (mes)", show: (o) => !blank(o.aporteMensual) },
+      { key: "apartadoNombre", type: "text", label: "Plata apartada en esas cuentas que NO es del proyecto", placeholder: "Ej.: Cuota préstamo mamá", help: "Se guarda ahí pero sale para otra cosa. No se cuenta como guardado para el proyecto." },
+      { key: "apartadoMensual", type: "money", label: "¿Cuánto se aparta al mes?", show: (o) => !!o.apartadoNombre, help: "Entre los dos; a cada uno le toca la mitad." },
       { key: "notas", type: "textarea", label: "Notas" }],
     newRow: () => ({ id: Store.nuevoId("pl"), nombre: "", tipo: "Inmueble", cuentaDestino: null, objetivo: null, cuentasAhorro: [], notas: "" }),
     onSave: (d, r, nuevo) => (!d.nombre ? "Ponle un nombre." : S().planes.some((x) => x !== r && x.nombre === d.nombre) ? "Ya hay un proyecto con ese nombre." : ""),
@@ -58,6 +62,27 @@
         UI.bar(o.avance), UI.badge(o.revisar)))) : UI.empty("Aún no hay proyectos."),
       btn("+ Nuevo proyecto", () => cr.editar(cr.newRowFn(), true), "add"));
   };
+  // Lo que cada uno puso este mes en las cuentas de ahorro del proyecto
+  function ahorroMensual(M, o, cur) {
+    const p = o.p, mes = M.mesSel;
+    if (blank(p.aporteMensual) && !p.apartadoNombre) return null;
+    if (p.aporteDesde && mes < p.aporteDesde) return UI.section("💰 Ahorro del mes", UI.empty("La cuenta por mes empieza en " + fmonth(p.aporteDesde) + "."));
+    const A = o.mesAportes(mes), quienes = [M.P1, M.P2];
+    const metaM = U.r2(n(p.aporteMensual) / 2), metaA = U.r2(n(p.apartadoMensual) / 2);
+    const celda = (hecho, meta) => money(hecho, cur, { dash: false }) + (meta > 0 ? "<small> de " + money(meta, cur) + "</small><br>" + (hecho >= meta - 0.004 ? UI.badge("✓ Completo") : "<small class='neg'>Falta " + money(meta - hecho, cur) + "</small>") : "");
+    const cols = [{ label: "", html: (w) => "<b>" + esc(w) + "</b>" }];
+    if (!blank(p.aporteMensual)) cols.push({ label: "Ahorro del mes", cls: "num", html: (w) => celda(A[w].mensual, metaM) });
+    if (p.apartadoNombre) cols.push({ label: p.apartadoNombre, cls: "num", html: (w) => celda(A[w].apartado, metaA) });
+    cols.push({ label: "Aportes extra", cls: "num", html: (w) => money(A[w].extra, cur) });
+    cols.push({ label: "Total puesto" + (p.aporteDesde ? " desde " + fmonth(p.aporteDesde) : ""), cls: "num", html: (w) => money(A[w].totalMensual + A[w].totalExtra, cur, { dash: false }) });
+    const movsMes = o.aportes.filter((a) => a.mes === mes).sort((a, b) => (a.x.m.fecha < b.x.m.fecha ? -1 : 1));
+    return UI.section("💰 Ahorro del mes · " + fmonth(mes),
+      UI.table(cols, quienes, { stack: true }),
+      movsMes.length ? h("details", { class: "more" }, h("summary", null, "Ver las " + movsMes.length + " transferencias del mes"),
+        UI.table([{ label: "Fecha", html: (a) => fdate(a.x.m.fecha) }, { label: "Quién", html: (a) => esc(a.quien) }, { label: "Tipo", html: (a) => (a.tipo === "extra" ? "Aporte extra" : "Ahorro del mes") + (a.apartado ? " + " + esc(p.apartadoNombre || "apartado") : "") },
+          { label: "Monto", cls: "num", html: (a) => money(a.monto + a.apartado, cur) }, { label: "Descripción", html: (a) => esc(a.x.m.descripcion || "") }], movsMes)) : null,
+      UI.note("Cuenta las transferencias que llegan a " + esc((p.cuentasAhorro || []).join(" y ")) + ". Si la plata de uno pasa por la cuenta del otro, al registrar la transferencia elige <b>¿De quién es este aporte?</b> en \"Más opciones\". Ahí también marcas si es un aporte extra o cuánto es para " + esc(p.apartadoNombre || "lo apartado") + "."));
+  }
   function proyecto(M, id) {
     const o = M.planPorId(id);
     if (!o) return VH.page(null, back("#/planes", "Proyectos"), UI.empty("Ese proyecto ya no existe."));
@@ -71,6 +96,8 @@
         UI.card("Guardado para lo que falta", (p.cuentasAhorro || []).length ? UI.mcell(o.guardado, cur, { dash: false, dec: 0 }) : "—",
           (p.cuentasAhorro || []).length ? (o.difGuardado >= 0 ? "✓ Alcanza para lo que falta" : "Faltan juntar " + money(-o.difGuardado, cur, { dec: 0 })) : "Elige sus cuentas de ahorro en Editar"), "c4"),
       o.revisar ? UI.note(UI.badge(o.revisar)) : null,
+      o.apartadoEn > 0.004 ? UI.note("En " + esc((p.cuentasAhorro || []).join(" y ")) + " hay " + money(o.guardadoTotal, cur) + ": " + money(o.apartadoEn, cur) + " son para " + esc(p.apartadoNombre || "lo apartado") + " y " + money(o.guardado, cur) + " son para el proyecto.") : null,
+      ahorroMensual(M, o, cur),
       h("div", { class: "btns" }, btn("✎ Editar proyecto", () => cr.editar(p, false)),
         btn(principal ? "★ Proyecto principal" : "☆ Hacer principal", () => Store.change((s) => (s.config.planSaldos = p.nombre)), principal ? "on" : "ghost")),
       UI.note("El proyecto principal se muestra en Cuentas y en Compartido."),
