@@ -417,6 +417,7 @@
       cuotas: "Solo para compras con tarjeta en cuotas <b>sin intereses</b>. Vacío = compra normal.",
       notas: "Cualquier detalle. Si un movimiento repetido es correcto (dos compras iguales el mismo día), escribe <b>OK</b> al inicio.",
     };
+    const planAhorro = (x) => (x.tipo === "Transferencia" && x.destino ? S().planes.find((p) => p && p.nombre && (p.cuentasAhorro || []).includes(x.destino) && !(p.cuentasAhorro || []).includes(x.cuenta) && (!U.blank(p.aporteMensual) || p.apartadoNombre)) : null);
     const fields = [
       { key: "tipo", type: "seg", label: "¿Qué pasó?", info: I.tipo, options: [["Gasto", "Gasto"], ["Ingreso", "Ingreso"], ["Transferencia", "Transferencia"]], segCls: "tipo-seg", set: (o, v) => {
         o.tipo = v || "Gasto";
@@ -456,9 +457,14 @@
       { key: "pago", type: "seg", toggle: true, label: "¿Quién entrega el dinero?", show: (o) => o.categoria === "Liquidación pareja", options: () => [[P1, P1], [P2, P2]] },
       { type: "html", html: () => preview },
       { key: "cuotas", type: "number", label: "Cuotas sin intereses", info: I.cuotas, show: (o) => o.tipo === "Gasto" && esTarjeta(), placeholder: "Vacío = compra directa", help: "Solo si compraste en cuotas sin intereses (ej.: 6)." },
-      { type: "html", html: (o) => h("details", { class: "more", open: !!(o.pago && o.categoria !== "Liquidación pareja") || !!o.notas },
+      { type: "html", html: (o) => h("details", { class: "more", open: !!(o.pago && o.categoria !== "Liquidación pareja") || !!o.notas || !!o.aportePor || !!o.aporteTipo || !blank(o.aporteApartado) },
         h("summary", null, "Más opciones (quién puso la plata, notas)"),
         UI.form([
+          { key: "aportePor", type: "seg", toggle: true, label: "¿De quién es este aporte?", show: (x) => !!planAhorro(x), options: () => [[P1, P1], [P2, P2]],
+            help: (x) => "Para el ahorro de " + esc(planAhorro(x).nombre) + ". Sin marcar: del dueño de la cuenta de donde sale (" + esc(VH.ctaDe(x.cuenta).titular || "—") + ")." },
+          { key: "aporteTipo", type: "seg", label: "¿Qué tipo de aporte es?", show: (x) => !!planAhorro(x), options: [["mensual", "Ahorro del mes"], ["extra", "Aporte extra"]], get: (x) => x.aporteTipo || "mensual", set: (x, v) => { x.aporteTipo = v === "extra" ? "extra" : null; } },
+          { key: "aporteApartado", type: "money", label: (x) => "¿Cuánto de esto es para " + (planAhorro(x).apartadoNombre || "lo apartado") + "?", show: (x) => !!planAhorro(x) && !!planAhorro(x).apartadoNombre,
+            help: "Se queda en la cuenta, pero no se cuenta como ahorro del proyecto. Vacío = nada." },
           { key: "pago", type: "seg", toggle: true, label: "¿Puso la plata otra persona?", info: I.pago, show: (x) => x.categoria !== "Liquidación pareja" && x.tipo === "Gasto",
             options: () => [[P1, P1], [P2, P2], ["Común", "Cuenta común"]], help: "Déjalo sin marcar: se toma el dueño de la cuenta." },
           { key: "notas", type: "textarea", label: "Notas", info: I.notas }], o, () => pintar())) },
@@ -466,7 +472,8 @@
     const form = UI.form(fields, m, (k) => { pintar(); if (["cuenta", "tipo", "destino", "para", "_rep", "_cuanto", "devolucionDe"].includes(k)) form.redraw(); });
     pintar();
     const limpiar = (o) => { const x = Object.assign({}, o); delete x._rep; if (!x._otro || x.tipo !== "Gasto") { x.tercero = null; x.montoTercero = null; } else { x.tercero = (x.tercero || "").trim() || null; x.para = null; x.pctP1 = null; x.montoP1 = null; }
-      if (!x._parte && x._otro) x.montoTercero = blank(x.montoTercero) ? null : x.montoTercero; if (x.tipo !== "Ingreso") x.devolucionDe = null; delete x._otro; delete x._parte; delete x._cuanto; ["descripcion", "notas"].forEach((k) => { if (x[k] === "") x[k] = null; }); if (x.tipo !== "Transferencia") { x.destino = null; x.recibido = null; } return x; };
+      if (!x._parte && x._otro) x.montoTercero = blank(x.montoTercero) ? null : x.montoTercero; if (x.tipo !== "Ingreso") x.devolucionDe = null; delete x._otro; delete x._parte; delete x._cuanto; ["descripcion", "notas"].forEach((k) => { if (x[k] === "") x[k] = null; }); if (x.tipo !== "Transferencia") { x.destino = null; x.recibido = null; }
+      ["aportePor", "aporteTipo", "aporteApartado"].forEach((k) => { if (!planAhorro(x) || blank(x[k])) { if (k in x || (original && k in original)) x[k] = null; } }); return x; };
     const validar = (x) => {
       const mm = Object.assign({ id: original ? original.id : -1 }, x);
       const S2 = Object.assign({}, S(), { movimientos: S().movimientos.filter((y) => !original || y.id !== original.id).concat([mm]) });
