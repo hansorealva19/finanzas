@@ -48,7 +48,7 @@
   V.primeraCarga = function () {
     const err = Nube.estado === "error" || Nube.estado === "offline";
     return caja(h("div", { id: "primera-carga" },
-      h("p", { class: "login-sub" }, err ? (Nube.estado === "offline" ? "📴 Sin conexión" : "⚠️ No se pudo conectar") : "⏬ Trayendo los datos de la nube…"),
+      h("p", { class: "login-sub" }, err ? (Nube.estado === "offline" ? (navigator.onLine ? "⚠️ No se pudo conectar con el servidor (¿bloqueado por el navegador?)" : "📴 Sin conexión") : "⚠️ No se pudo conectar") : "⏬ Trayendo los datos de la nube…"),
       err ? h("p", { class: "login-msg mal" }, Nube.detalle || "La primera vez en este dispositivo se necesita internet.") : null,
       err ? h("div", { class: "btns" }, h("button", { class: "btn primary", onclick: () => { Nube.sync(); App.render(); } }, "Reintentar"),
         h("button", { class: "btn", onclick: () => Nube.salir() }, "Salir")) : null));
