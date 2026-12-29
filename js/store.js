@@ -42,6 +42,8 @@
     const acc = {}; S.cuentas.forEach((c) => { if (c.nombre) acc[c.nombre] = c; });
     // Proyectos (antes "Plan del depa")
     S.planes = (S.planes || []).filter(Boolean);
+    // Si un mismo proyecto quedó dos veces (al juntar cambios de los dos), se deja solo la última versión.
+    S.planes = S.planes.filter((p, i, arr) => !p.id || arr.findIndex((q, j) => j > i && q.id === p.id) < 0);
     const planCmp = S.planes.find((p) => p.nombre === S.config.planSaldos) || S.planes[0];
     S.planes.forEach((p) => {
       if (p.tipo === undefined) p.tipo = (acc[p.cuentaDestino] || {}).tipo === "Inmueble" ? "Inmueble" : "Otro";
