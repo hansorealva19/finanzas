@@ -1,0 +1,24 @@
+# Evita que Supabase (plan gratis) pause el proyecto por inactividad.
+# Cada 3 días hace una consulta pequeña a la base de datos.
+# Solo usa la clave publicable, la misma que ya está en js/config-nube.js.
+name: Mantener Supabase activo
+
+on:
+  schedule:
+    - cron: "17 14 */3 * *"   # cada 3 días, 9:17 a. m. hora de Lima
+  workflow_dispatch:           # botón "Run workflow" para probarlo a mano
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consultar la base de datos
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" \
+            "https://iptkbwjdvuknqrygwmak.supabase.co/rest/v1/finanzas_tablas?select=tabla&limit=1" \
+            -H "apikey: sb_publishable_e70jIDMjNaqa1PTsep9z-g_skVK5O5n")
+          echo "Respuesta de Supabase: $code"
+          if [ "$code" != "200" ]; then
+            echo "::error::Supabase no respondió bien ($code). Puede estar pausado: entra al panel y dale Resume project."
+            exit 1
+          fi
