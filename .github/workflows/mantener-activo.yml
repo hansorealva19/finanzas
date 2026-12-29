@@ -1,6 +1,8 @@
 # Evita que Supabase (plan gratis) pause el proyecto por inactividad.
 # Cada 3 días hace una consulta pequeña a la base de datos.
 # Solo usa la clave publicable, la misma que ya está en js/config-nube.js.
+# La base responde 401 a quien no inició sesión (está protegida), pero igual
+# cuenta como actividad. Solo falla si el servidor no contesta (pausado o caído).
 name: Mantener Supabase activo
 
 on:
@@ -18,7 +20,7 @@ jobs:
             "https://iptkbwjdvuknqrygwmak.supabase.co/rest/v1/finanzas_tablas?select=tabla&limit=1" \
             -H "apikey: sb_publishable_e70jIDMjNaqa1PTsep9z-g_skVK5O5n")
           echo "Respuesta de Supabase: $code"
-          if [ "$code" != "200" ]; then
-            echo "::error::Supabase no respondió bien ($code). Puede estar pausado: entra al panel y dale Resume project."
-            exit 1
-          fi
+          case "$code" in
+            200|401|403) echo "Supabase está activo." ;;
+            *) echo "::error::Supabase no respondió ($code). Puede estar pausado: entra al panel y dale Resume project."; exit 1 ;;
+          esac
