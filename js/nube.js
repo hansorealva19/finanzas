@@ -160,7 +160,7 @@
     if (/different from the old/i.test(m)) return "La contraseña nueva debe ser distinta a la anterior.";
     if (/rate limit|too many/i.test(m)) return "Demasiados intentos. Espera unos minutos.";
     if (/weak|pwned|leaked/i.test(m)) return "Esa contraseña es muy débil o apareció en filtraciones. Usa otra.";
-    if (esRed(e)) return "Sin conexión a internet.";
+    if (esRed(e)) return navigator.onLine ? "No se pudo conectar con el servidor de la app. Tu internet funciona: puede que este navegador o un bloqueador de anuncios esté bloqueando la conexión. Prueba en otro navegador." : "Sin conexión a internet.";
     return m;
   };
   async function alEntrar(user) {
